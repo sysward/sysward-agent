@@ -6,3 +6,6 @@ profile.cov
 api
 .idea
 sysward_amd64
+
+/sysward_freebsd_*
+/sysward_openbsd_*

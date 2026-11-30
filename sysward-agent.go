@@ -5,11 +5,14 @@ import (
 	"crypto/tls"
 	"flag"
 	"fmt"
+	"io"
 	"io/ioutil"
 	"net"
 	"net/http"
 	"net/url"
 	"os"
+	"os/exec"
+	"runtime"
 	"strconv"
 	"strings"
 	"time"
@@ -47,7 +50,16 @@ var interval *time.Duration
 func (a *Agent) Startup() {
 	verifyRoot()
 
-	if fileReader.FileExists("/etc/apt") {
+	if runtime.GOOS == "freebsd" {
+		if err := bootstrapFreeBSDPkg(); err != nil {
+			panic(err)
+		}
+		a.packageManager = &FreeBSDPackageManager{}
+		a.linux = "freebsd"
+	} else if runtime.GOOS == "openbsd" {
+		a.packageManager = &OpenBSDPackageManager{}
+		a.linux = "openbsd"
+	} else if fileReader.FileExists("/etc/apt") {
 		a.packageManager = DebianPackageManager{}
 		a.linux = "debian"
 	} else if fileReader.FileExists("/usr/bin/yum") {
@@ -70,9 +82,15 @@ func (a *Agent) Startup() {
 	} else if fileReader.FileExists("/usr/bin/pacman") {
 		a.packageManager = ArchPackageManager{}
 		a.linux = "arch"
+	} else if fileReader.FileExists("/etc/alpine-release") {
+		a.packageManager = &AlpinePackageManager{}
+		a.linux = "alpine"
 	}
 
-	packageManager = agent.packageManager
+	if a.packageManager == nil {
+		panic("SysWard does not support this operating system or package manager")
+	}
+	packageManager = a.packageManager
 
 	checkPreReqs()
 	logging.LogMsg("pre-reqs verified")
@@ -156,7 +174,9 @@ func (a *Agent) Run() {
 	PingApi()
 
 	logging.LogMsg("package list update - start")
-	packageManager.UpdatePackageLists()
+	if err := packageManager.UpdatePackageLists(); err != nil {
+		logging.LogMsg(fmt.Sprintf("refreshing package lists: %v", err))
+	}
 
 	logging.LogMsg("package list update - finish")
 	PingApi()
@@ -208,6 +228,20 @@ func (a *Agent) Run() {
 }
 
 func (a *Agent) InstallCron() {
+	if a.linux == "alpine" || a.linux == "openbsd" {
+		if err := installRootCrontab(); err != nil {
+			logging.LogMsg(fmt.Sprintf("installing SysWard crontab: %v", err))
+		}
+		if a.linux == "alpine" && fileReader.FileExists("/sbin/openrc") {
+			if err := runPackageCommand("rc-update", "add", "crond", "default"); err != nil {
+				logging.LogMsg(err.Error())
+			}
+			if err := runPackageCommand("rc-service", "--ifstopped", "crond", "start"); err != nil {
+				logging.LogMsg(err.Error())
+			}
+		}
+		return
+	}
 	if !fileReader.FileExists("/etc/crontab") {
 		if a.linux == "debian" {
 			out, err := runner.Run("apt-get", "install", "cron", "-y")
@@ -244,6 +278,28 @@ func (a *Agent) InstallCron() {
 	}
 }
 
+func installRootCrontab() error {
+	const entry = "*/5 * * * * cd /opt/sysward/bin && ./sysward >> /dev/null"
+	// Both crontab implementations exit 1 when root has no user crontab.
+	out, err := exec.Command("crontab", "-l").Output()
+	if err != nil {
+		if exitErr, ok := err.(*exec.ExitError); !ok || exitErr.ExitCode() != 1 ||
+			(!strings.Contains(string(exitErr.Stderr), "no crontab") &&
+				!strings.Contains(string(exitErr.Stderr), "No such file")) {
+			return fmt.Errorf("read root crontab: %w", err)
+		}
+	}
+	if strings.Contains(string(out), "bin && ./sysward") {
+		return nil
+	}
+	cmd := exec.Command("crontab", "-")
+	cmd.Stdin = strings.NewReader(strings.TrimRight(string(out), "\n") + "\n" + entry + "\n")
+	if output, err := cmd.CombinedOutput(); err != nil {
+		return fmt.Errorf("write root crontab: %w: %s", err, output)
+	}
+	return nil
+}
+
 var (
 	Version         string = "38"
 	group           string
@@ -274,27 +330,34 @@ func CheckScriptUpdates() {
 }
 
 func CheckForUpdate() {
-	if os.Getenv("SKIP_UPDATES") == "true" {
+	if os.Getenv("SKIP_UPDATES") == "true" || config.Config().SkipSelfUpdate {
 		return
 	}
 
 	CheckScriptUpdates()
 
 	version := CurrentVersion()
-	resp, err := http.Get("https://updates.sysward.com/version")
+	resp, err := (&http.Client{Timeout: httpTimeout}).Get("https://updates.sysward.com/version")
 	if err != nil {
 		logging.LogMsg(err.Error())
 		return
 	}
 
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		logging.LogMsg("Unexpected agent version response: " + resp.Status)
+		return
+	}
 	body, err := ioutil.ReadAll(resp.Body)
 	if err != nil {
-		panic(err)
+		logging.LogMsg(err.Error())
+		return
 	}
 
-	latestVersion, err := strconv.ParseInt(string(body), 10, 64)
+	latestVersion, err := strconv.ParseInt(strings.TrimSpace(string(body)), 10, 64)
 	if err != nil {
-		panic(err)
+		logging.LogMsg(err.Error())
+		return
 	}
 
 	architecture, err := runner.Run("uname", "-m")
@@ -304,20 +367,54 @@ func CheckForUpdate() {
 	}
 
 	architecture = strings.TrimSpace(architecture)
+	if runtime.GOOS == "freebsd" || runtime.GOOS == "openbsd" {
+		architecture = runtime.GOOS + "_" + runtime.GOARCH
+	}
 
 	if latestVersion > version {
 		logging.LogMsg(fmt.Sprintf("Current Version: %d", version))
 		logging.LogMsg("Downloading latest version: " + string(body) + " | arch: " + architecture)
-		runner.Run("mv", "/opt/sysward/bin/sysward", "/opt/sysward/bin/sysward.old")
-		runner.Run("curl", "-o", "sysward", "https://updates.sysward.com/sysward_"+architecture)
-		runner.Run("mv", "sysward", "/opt/sysward/bin/")
-		runner.Run("chmod", "+x", "/opt/sysward/bin/sysward")
+		if err := downloadAgentUpdate("https://updates.sysward.com/sysward_" + architecture); err != nil {
+			logging.LogMsg(fmt.Sprintf("updating agent: %v", err))
+			return
+		}
 		logging.LogMsg("Upgrade finished, exiting")
 		os.Exit(0)
 	} else {
 		logging.LogMsg("Versions match - nothing to update")
 	}
 
+}
+
+func downloadAgentUpdate(url string) error {
+	response, err := (&http.Client{Timeout: httpTimeout}).Get(url)
+	if err != nil {
+		return err
+	}
+	defer response.Body.Close()
+	if response.StatusCode != http.StatusOK {
+		return fmt.Errorf("download returned %s", response.Status)
+	}
+	binary, err := os.CreateTemp("/opt/sysward/bin", ".sysward-update-*")
+	if err != nil {
+		return err
+	}
+	defer os.Remove(binary.Name())
+	defer binary.Close()
+	size, err := io.Copy(binary, response.Body)
+	if err != nil {
+		return err
+	}
+	if size == 0 {
+		return fmt.Errorf("empty agent download")
+	}
+	if err := binary.Chmod(0755); err != nil {
+		return err
+	}
+	if err := binary.Close(); err != nil {
+		return err
+	}
+	return os.Rename(binary.Name(), "/opt/sysward/bin/sysward")
 }
 
 func CheckIfAgentIsRunning() {
@@ -363,13 +460,14 @@ func main() {
 
 	// TODO: moving this into Startup() caused panics, investigate
 	CheckIfAgentIsRunning()
-	agent.InstallCron()
 	agent.Startup()
 
 	if unregisterAgent {
 		UnregisterAgent()
 		os.Exit(0)
 	}
+
+	agent.InstallCron()
 
 	// set Protocol to https if getting a 301 moved
 	client := GetHttpClient()
@@ -383,12 +481,8 @@ func main() {
 	if err == nil {
 		if resp.TLS != nil {
 			logging.LogMsg("API using https, switching config protocol")
-			newConfig := ConfigSettings{
-				Host:     config.Config().Host,
-				Protocol: "https",
-				Interval: config.Config().Interval,
-				ApiKey:   config.Config().ApiKey,
-			}
+			newConfig := config.Config()
+			newConfig.Protocol = "https"
 			config = SyswardConfig{AgentConfig: newConfig}
 			logging.LogMsg("Config protocol: " + config.Config().Protocol)
 		}

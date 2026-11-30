@@ -17,28 +17,53 @@ jobs:
   test:
     runs-on: self-hosted
     steps:
-      - uses: actions/checkout@v2
+      - uses: actions/checkout@v4
       - name: Set up Go
-        uses: actions/setup-go@v2
+        uses: actions/setup-go@v5
         with:
           go-version: 1.22
       - name: Build
         run: make build_agent
       - name: Test
         run: SKIP_UPDATES=true go test -v ./...
+      - name: Stage release artifacts
+        if: github.ref == 'refs/heads/master'
+        uses: actions/upload-artifact@v4
+        with:
+          name: sysward-release
+          if-no-files-found: error
+          path: |
+            trex.py
+            version
+            sysward
+            sysward_x86_64
+            sysward_arm64
+            sysward_armv7l
+            sysward_armv6l
+            sysward_aarch64
+            sysward_freebsd_amd64
+            sysward_freebsd_arm64
+            sysward_openbsd_amd64
+            sysward_openbsd_arm64
 
   deploy:
     needs: test
     runs-on: self-hosted
     if: github.ref == 'refs/heads/master'
     steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: sysward-release
       - run: aws s3 cp trex.py s3://updates.sysward.com/
       - run: aws s3 cp sysward s3://updates.sysward.com/
       - run: aws s3 cp sysward_x86_64 s3://updates.sysward.com/
       - run: aws s3 cp sysward_arm64 s3://updates.sysward.com/
-      - run: aws s3 cp sysward_arm64 s3://updates.sysward.com/
       - run: aws s3 cp sysward_armv7l s3://updates.sysward.com/
       - run: aws s3 cp sysward_armv6l s3://updates.sysward.com/
       - run: aws s3 cp sysward_aarch64 s3://updates.sysward.com/
+      - run: aws s3 cp sysward_freebsd_amd64 s3://updates.sysward.com/
+      - run: aws s3 cp sysward_freebsd_arm64 s3://updates.sysward.com/
+      - run: aws s3 cp sysward_openbsd_amd64 s3://updates.sysward.com/
+      - run: aws s3 cp sysward_openbsd_arm64 s3://updates.sysward.com/
       - run: aws s3 cp version s3://updates.sysward.com/
       - run: aws cloudfront create-invalidation --distribution-id EXAQZU7A32C2T --paths='/*'

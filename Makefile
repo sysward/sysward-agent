@@ -11,9 +11,9 @@ build_agent:
 	@echo "*****"
 	@echo ${BUILD_NUMBER}
 	@echo "*****"
-	GOOS=linux CGO_ENABLED=0 go build -a -installsuffix cgo -ldflags '-s' \
+	GOOS=linux GOARCH=amd64 CGO_ENABLED=0 go build -a -installsuffix cgo -ldflags '-s' \
 	  -ldflags "-X main.Version=`date -u +%Y%m%d`${BUILD_NUMBER}" -o sysward
-	GOOS=linux CGO_ENABLED=0 go build -a -installsuffix cgo -ldflags '-s' \
+	GOOS=linux GOARCH=amd64 CGO_ENABLED=0 go build -a -installsuffix cgo -ldflags '-s' \
 	  -ldflags "-X main.Version=`date -u +%Y%m%d`${BUILD_NUMBER}" -o sysward_x86_64
 	GOOS=linux GOARCH=arm64 CGO_ENABLED=0 go build -a -installsuffix cgo -ldflags '-s' \
 	  -ldflags "-X main.Version=`date -u +%Y%m%d`${BUILD_NUMBER}" -o sysward_arm64
@@ -22,6 +22,10 @@ build_agent:
 	GOOS=linux GOARCH=arm CGO_ENABLED=0 go build -a -installsuffix cgo -ldflags '-s' \
 	  -ldflags "-X main.Version=`date -u +%Y%m%d`${BUILD_NUMBER}" -o sysward_armv6l
 	cp sysward_arm64 sysward_aarch64
+	GOOS=freebsd GOARCH=amd64 CGO_ENABLED=0 go build -ldflags "-s -X main.Version=`date -u +%Y%m%d`${BUILD_NUMBER}" -o sysward_freebsd_amd64
+	GOOS=freebsd GOARCH=arm64 CGO_ENABLED=0 go build -ldflags "-s -X main.Version=`date -u +%Y%m%d`${BUILD_NUMBER}" -o sysward_freebsd_arm64
+	GOOS=openbsd GOARCH=amd64 CGO_ENABLED=0 go build -ldflags "-s -X main.Version=`date -u +%Y%m%d`${BUILD_NUMBER}" -o sysward_openbsd_amd64
+	GOOS=openbsd GOARCH=arm64 CGO_ENABLED=0 go build -ldflags "-s -X main.Version=`date -u +%Y%m%d`${BUILD_NUMBER}" -o sysward_openbsd_arm64
 	echo -n `date -u +%Y%m%d`${BUILD_NUMBER} > version
 
 docker: docker_build docker_run
