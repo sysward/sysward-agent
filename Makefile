@@ -1,5 +1,6 @@
 SHELL=/bin/bash
 BUILD_NUMBER=${GITHUB_RUN_ID}
+OPENBSD_GO_TOOLCHAIN ?= go1.27.4
 all: build
 
 test:
@@ -24,12 +25,17 @@ build_agent:
 	cp sysward_arm64 sysward_aarch64
 	GOOS=freebsd GOARCH=amd64 CGO_ENABLED=0 go build -ldflags "-s -X main.Version=`date -u +%Y%m%d`${BUILD_NUMBER}" -o sysward_freebsd_amd64
 	GOOS=freebsd GOARCH=arm64 CGO_ENABLED=0 go build -ldflags "-s -X main.Version=`date -u +%Y%m%d`${BUILD_NUMBER}" -o sysward_freebsd_arm64
-	GOOS=openbsd GOARCH=amd64 CGO_ENABLED=0 go build -ldflags "-s -X main.Version=`date -u +%Y%m%d`${BUILD_NUMBER}" -o sysward_openbsd_amd64
-	GOOS=openbsd GOARCH=arm64 CGO_ENABLED=0 go build -ldflags "-s -X main.Version=`date -u +%Y%m%d`${BUILD_NUMBER}" -o sysward_openbsd_arm64
+	$(MAKE) build_openbsd
 	$(MAKE) build_macos
 	echo -n `date -u +%Y%m%d`${BUILD_NUMBER} > version
 
-.PHONY: build_macos
+.PHONY: build_openbsd build_macos
+# Use a toolchain compatible with current OpenBSD libc. Other targets keep
+# their existing toolchain and minimum supported operating system versions.
+build_openbsd:
+	GOTOOLCHAIN=$(OPENBSD_GO_TOOLCHAIN) GOOS=openbsd GOARCH=amd64 CGO_ENABLED=0 go build -ldflags "-s -X main.Version=`date -u +%Y%m%d`${BUILD_NUMBER}" -o sysward_openbsd_amd64
+	GOTOOLCHAIN=$(OPENBSD_GO_TOOLCHAIN) GOOS=openbsd GOARCH=arm64 CGO_ENABLED=0 go build -ldflags "-s -X main.Version=`date -u +%Y%m%d`${BUILD_NUMBER}" -o sysward_openbsd_arm64
+
 build_macos:
 	GOOS=darwin GOARCH=arm64 CGO_ENABLED=0 go build -ldflags "-s -X main.Version=`date -u +%Y%m%d`${BUILD_NUMBER}" -o sysward_darwin_arm64
 
