@@ -26,6 +26,10 @@ jobs:
         run: make build_agent
       - name: Test
         run: SKIP_UPDATES=true go test -v ./...
+      - name: Prepare macOS release manifest
+        if: github.ref == 'refs/heads/master'
+        run: |
+          printf '%s %s\n' "$(cat version)" "$(sha256sum sysward_darwin_arm64 | cut -d ' ' -f 1)" > macos-arm64.release
       - name: Stage release artifacts
         if: github.ref == 'refs/heads/master'
         uses: actions/upload-artifact@v4
@@ -45,11 +49,15 @@ jobs:
             sysward_freebsd_arm64
             sysward_openbsd_amd64
             sysward_openbsd_arm64
+            sysward_darwin_arm64
+            macos-arm64.release
 
   deploy:
     needs: test
     runs-on: self-hosted
     if: github.ref == 'refs/heads/master'
+    concurrency:
+      group: publish-agent-releases
     steps:
       - uses: actions/download-artifact@v4
         with:
@@ -65,5 +73,12 @@ jobs:
       - run: aws s3 cp sysward_freebsd_arm64 s3://updates.sysward.com/
       - run: aws s3 cp sysward_openbsd_amd64 s3://updates.sysward.com/
       - run: aws s3 cp sysward_openbsd_arm64 s3://updates.sysward.com/
+      - name: Publish macOS binary and manifest
+        shell: bash
+        run: |
+          read -r release_version release_hash < macos-arm64.release
+          echo "$release_hash  sysward_darwin_arm64" | sha256sum --check
+          aws s3 cp sysward_darwin_arm64 "s3://updates.sysward.com/macos-arm64/$release_version/sysward" --cache-control 'public,max-age=31536000,immutable'
+          aws s3 cp macos-arm64.release s3://updates.sysward.com/macos-arm64.release --cache-control 'no-cache'
       - run: aws s3 cp version s3://updates.sysward.com/
       - run: aws cloudfront create-invalidation --distribution-id EXAQZU7A32C2T --paths='/*'

@@ -15,11 +15,13 @@ Select the operating system on the SysWard dashboard's **Install agent** page to
 
 Keep BSD base systems updated with the operating system's own tooling. The agent handles third-party packages. Release validation uses Alpine 3.24, FreeBSD 14.5 and OpenBSD 8.0 on amd64.
 
-## macOS pilot
+## macOS and Homebrew
 
-Run `make build_macos` to produce `sysward_darwin_arm64` for Apple Silicon. Stage it on a lab artifact server and set `SYSWARD_AGENT_RELEASE_URL` when running the SysWard web installer. The installer registers a `launchd` system service that checks in every five minutes. Run the same installer as root with `--uninstall` to stop the service, unregister the agent and remove its local files.
+Choose **macOS (Apple Silicon)** on the dashboard’s **Install agent** page and run its command in Terminal. The installer registers a `launchd` system service that checks in every five minutes. The agent checks SysWard’s HTTPS release manifest, verifies the checksum and code signature, and replaces its binary when a newer release is available. Run the same installer as root with `--uninstall` to stop the service, unregister the agent and remove its local files.
 
-The pilot reports the macOS version and build, Apple Installer receipts, installed Homebrew formulae and casks at standard prefixes, and Apple Software Update offers. Update offers are read-only. The macOS agent uses installer-based upgrades.
+The agent reports the macOS build, Apple Installer receipts, Apple Software Update offers, and Homebrew formulae and casks. Use **Pending** to upgrade an eligible Homebrew package, request local approval for an Apple system update, or schedule it through a configured MDM integration.
+
+Run `make build_macos` to build `sysward_darwin_arm64`. A custom `SYSWARD_AGENT_RELEASE_URL` pins the downloaded artifact by default. Set `SYSWARD_AGENT_SELF_UPDATE=1` at installation to enable updates from a trusted HTTPS mirror serving the release manifest and versioned binary.
 
 # License
 

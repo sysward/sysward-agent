@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"context"
 	"crypto/tls"
 	"flag"
 	"fmt"
@@ -364,14 +365,32 @@ func CheckScriptUpdates() {
 }
 
 func CheckForUpdate() {
-	if runtime.GOOS == "darwin" || os.Getenv("SKIP_UPDATES") == "true" || config.Config().SkipSelfUpdate {
+	settings := config.Config()
+	if os.Getenv("SKIP_UPDATES") == "true" || settings.SkipSelfUpdate {
+		return
+	}
+	base, err := agentReleaseBase(settings.ReleaseURL)
+	if err != nil {
+		logging.LogMsg(err.Error())
+		return
+	}
+	if runtime.GOOS == "darwin" {
+		ctx, cancel := context.WithTimeout(context.Background(), 2*httpTimeout)
+		defer cancel()
+		updated, err := updateMacOSAgent(ctx, agentReleaseClient(), base, "/opt/sysward/bin/sysward", CurrentVersion(), verifyMacOSAgent)
+		if err != nil {
+			logging.LogMsg(fmt.Sprintf("updating macOS agent: %v", err))
+		} else if updated {
+			logging.LogMsg("Agent updated. The next launchd run will start the new binary.")
+			os.Exit(0)
+		}
 		return
 	}
 
 	CheckScriptUpdates()
 
 	version := CurrentVersion()
-	resp, err := (&http.Client{Timeout: httpTimeout}).Get("https://updates.sysward.com/version")
+	resp, err := agentReleaseClient().Get(base.String() + "/version")
 	if err != nil {
 		logging.LogMsg(err.Error())
 		return
@@ -408,7 +427,7 @@ func CheckForUpdate() {
 	if latestVersion > version {
 		logging.LogMsg(fmt.Sprintf("Current Version: %d", version))
 		logging.LogMsg("Downloading latest version: " + string(body) + " | arch: " + architecture)
-		if err := downloadAgentUpdate("https://updates.sysward.com/sysward_" + architecture); err != nil {
+		if err := downloadAgentUpdate(base.String()+"/sysward_"+architecture, latestVersion); err != nil {
 			logging.LogMsg(fmt.Sprintf("updating agent: %v", err))
 			return
 		}
@@ -420,8 +439,8 @@ func CheckForUpdate() {
 
 }
 
-func downloadAgentUpdate(url string) error {
-	response, err := (&http.Client{Timeout: httpTimeout}).Get(url)
+func downloadAgentUpdate(url string, version int64) error {
+	response, err := agentReleaseClient().Get(url)
 	if err != nil {
 		return err
 	}
@@ -435,17 +454,22 @@ func downloadAgentUpdate(url string) error {
 	}
 	defer os.Remove(binary.Name())
 	defer binary.Close()
-	size, err := io.Copy(binary, response.Body)
+	size, err := io.Copy(binary, io.LimitReader(response.Body, agentBinaryLimit+1))
 	if err != nil {
 		return err
 	}
-	if size == 0 {
-		return fmt.Errorf("empty agent download")
+	if size == 0 || size > agentBinaryLimit {
+		return fmt.Errorf("invalid agent download size")
 	}
 	if err := binary.Chmod(0755); err != nil {
 		return err
 	}
 	if err := binary.Close(); err != nil {
+		return err
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	if err := verifyAgentVersion(ctx, binary.Name(), version); err != nil {
 		return err
 	}
 	return os.Rename(binary.Name(), "/opt/sysward/bin/sysward")
