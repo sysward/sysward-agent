@@ -28,7 +28,7 @@ func (r SyswardApi) CheckIn(agentData AgentData) error {
 	o, err := agentData.ToJson()
 	if err != nil {
 		logging.LogMsg(fmt.Sprintf("[fatal] %s", err))
-		return nil
+		return err
 	}
 	logging.LogMsg("building json - finish")
 	logging.LogMsg("posting to api - start")
@@ -40,13 +40,17 @@ func (r SyswardApi) CheckIn(agentData AgentData) error {
 	req, err := http.NewRequest("POST", config.agentCheckinUrl(), post_data)
 	if err != nil {
 		logging.LogMsg(fmt.Sprintf("[fatal] %s", err))
-		return nil
+		return err
 	}
 	str, err := client.Do(req)
 
 	if err != nil {
 		logging.LogMsg(fmt.Sprintf("[fatal] %s", err))
-		return nil
+		return err
+	}
+	defer str.Body.Close()
+	if str.StatusCode < http.StatusOK || str.StatusCode >= http.StatusMultipleChoices {
+		return fmt.Errorf("check-in returned %s", str.Status)
 	}
 	logging.LogMsg(string(str.Status))
 	logging.LogMsg("posting to api - finish")

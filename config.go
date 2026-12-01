@@ -6,10 +6,12 @@ import (
 )
 
 type ConfigSettings struct {
-	Host     string `json:"host"`
-	Protocol string `json:"protocol"`
-	Interval string `json:"interval"`
-	ApiKey   string `json:"api_key"`
+	Host           string `json:"host"`
+	Protocol       string `json:"protocol"`
+	Interval       string `json:"interval"`
+	ApiKey         string `json:"api_key"`
+	SkipSelfUpdate bool   `json:"skip_self_update,omitempty"`
+	ReleaseURL     string `json:"release_url,omitempty"`
 }
 
 type Config interface {

@@ -5,6 +5,7 @@ import (
 	"net"
 	"os"
 	"runtime"
+	"strconv"
 	"strings"
 
 	"github.com/sysward/sysward-agent/logging"
@@ -21,6 +22,11 @@ func rebootRequired() bool {
 	if agent.linux == "suse" {
 		out, _ := runner.Run("zypper", "ps", "-s")
 		return strings.Contains(out, "You may wish to restart these processes.")
+	}
+	if agent.linux == "freebsd" {
+		installed, installedErr := runner.Run("freebsd-version", "-k")
+		running, runningErr := runner.Run("freebsd-version", "-r")
+		return installedErr == nil && runningErr == nil && strings.TrimSpace(installed) != strings.TrimSpace(running)
 	}
 	return false
 }
@@ -153,13 +159,8 @@ func verifyRoot() string {
 }
 
 func getOsInformation() OperatingSystem {
-	osRelease, err := fileReader.ReadFile("/etc/os-release")
-	if err != nil {
-		panic(err)
-	}
-	osInfo := parseOsRelease(string(osRelease))
-
-	hostname, err := os.Hostname()
+	osInfo := systemRelease()
+	hostname, _ := os.Hostname()
 
 	cpu_information := CPUInformation{getCPUName(), runtime.NumCPU()}
 	memory_information := MemoryInformation{getTotalMemory()}
@@ -174,6 +175,27 @@ func getOsInformation() OperatingSystem {
 		CPUInformation:    cpu_information,
 		MemoryInformation: memory_information,
 	}
+}
+
+func systemRelease() map[string]string {
+	switch agent.linux {
+	case "macos":
+		return macOSRelease()
+	case "freebsd":
+		version, err := runner.Run("freebsd-version", "-u")
+		if err != nil {
+			version, _ = runner.Run("uname", "-r")
+		}
+		return map[string]string{"NAME": "FreeBSD", "ID": "freebsd", "VERSION_ID": strings.TrimSpace(version)}
+	case "openbsd":
+		version, _ := runner.Run("uname", "-r")
+		return map[string]string{"NAME": "OpenBSD", "ID": "openbsd", "VERSION_ID": strings.TrimSpace(version)}
+	}
+	osRelease, err := fileReader.ReadFile("/etc/os-release")
+	if err != nil {
+		panic(err)
+	}
+	return parseOsRelease(string(osRelease))
 }
 
 // parseOsRelease parses /etc/os-release style KEY=value lines. Blank lines and
@@ -201,6 +223,17 @@ func parseOsRelease(content string) map[string]string {
 }
 
 func getTotalMemory() string {
+	if agent.linux == "freebsd" || agent.linux == "openbsd" || agent.linux == "macos" {
+		key := "hw.physmem"
+		if agent.linux == "macos" {
+			key = "hw.memsize"
+		}
+		out, err := runner.Run("sysctl", "-n", key)
+		if bytes, parseErr := strconv.ParseUint(strings.TrimSpace(out), 10, 64); err == nil && parseErr == nil {
+			return fmt.Sprintf("%d kB", bytes/1024)
+		}
+		return "0"
+	}
 	out, _ := runner.Run("grep", "MemTotal", "/proc/meminfo")
 	t := strings.Split(out, ":")
 	if len(t) < 2 {
@@ -211,6 +244,18 @@ func getTotalMemory() string {
 }
 
 func getCPUName() string {
+	if agent.linux == "macos" {
+		if out, err := runner.Run("/usr/sbin/sysctl", "-n", "machdep.cpu.brand_string"); err == nil {
+			return strings.TrimSpace(out)
+		}
+		return "Unknown"
+	}
+	if agent.linux == "freebsd" || agent.linux == "openbsd" {
+		if out, err := runner.Run("sysctl", "-n", "hw.model"); err == nil {
+			return strings.TrimSpace(out)
+		}
+		return "Unknown"
+	}
 	out, _ := runner.Run("grep", "name", "/proc/cpuinfo")
 	t := strings.Split(out, ":")
 	if len(t) < 2 {
