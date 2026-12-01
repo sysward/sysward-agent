@@ -205,6 +205,13 @@ func (a *Agent) Run() {
 
 	logging.LogMsg("checking jobs - finish")
 
+	macOS, isMac := packageManager.(*MacOSPackageManager)
+	if isMac && macOS.brewChanged {
+		if err := macOS.refreshHomebrewUpdates(); err != nil {
+			logging.LogMsg(fmt.Sprintf("refreshing Homebrew after jobs: %v", err))
+		}
+	}
+
 	counts := packageManager.UpdateCounts()
 	operatingSystem := getOsInformation()
 	packages := packageManager.BuildPackageList()
@@ -213,24 +220,24 @@ func (a *Agent) Run() {
 	installedPackages := packageManager.BuildInstalledPackageList()
 	installedInventory := packageManager.BuildInstalledInventory()
 
-	var macOSMode string
-	if macOS, ok := packageManager.(*MacOSPackageManager); ok {
-		macOSMode = macOS.updateMode()
-		if macOSMode == "local" && listError == nil {
-			macOS.checkUpdateRequest()
-		}
-	}
-
 	agentData := AgentData{
 		Packages:           packages,
 		SystemUpdates:      counts,
-		PackageScanFailed:  a.linux == "macos" && listError != nil,
-		MacOSUpdateMode:    macOSMode,
 		OperatingSystem:    operatingSystem,
 		Sources:            sources,
 		InstalledPackages:  installedPackages,
 		InstalledInventory: inventoryToSend(installedInventory, time.Now(), installingAgent),
 		RebootRequired:     rebootRequired(),
+	}
+	if isMac {
+		agentData.MacOSUpdateMode = macOS.updateMode()
+		agentData.AppleScanFailed = macOS.appleScanFailed
+		agentData.HomebrewScanFailed = macOS.brewScanFailed
+		// Older SysWard servers use a single flag to avoid converging an incomplete scan.
+		agentData.PackageScanFailed = macOS.appleScanFailed || macOS.brewScanFailed
+		if agentData.MacOSUpdateMode == "local" && !macOS.appleScanFailed {
+			macOS.checkUpdateRequest()
+		}
 	}
 
 	if len(hostname) > 0 {

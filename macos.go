@@ -13,13 +13,16 @@ import (
 )
 
 type MacOSPackageManager struct {
-	inventory []InstalledPackage
-	updates   []OsPackage
+	inventory       []InstalledPackage
+	updates         []OsPackage
+	appleScanFailed bool
+	brewUpdates     []OsPackage
+	brewScanFailed  bool
+	brewChanged     bool
 }
 
-var errMacOSReadOnly = errors.New("macOS inventory is read-only; deploy Apple updates through MDM")
+var errMacOSReadOnly = errors.New("only Homebrew packages can use macOS package jobs")
 
-func (*MacOSPackageManager) UpdatePackage(string) error { return errMacOSReadOnly }
 func (*MacOSPackageManager) HoldPackage(string) error   { return errMacOSReadOnly }
 func (*MacOSPackageManager) UnholdPackage(string) error { return errMacOSReadOnly }
 func (*MacOSPackageManager) GetSourcesList() []Source   { return nil }
@@ -124,6 +127,20 @@ func (pm *MacOSPackageManager) BuildInstalledPackageList() []string {
 func (pm *MacOSPackageManager) UpdatePackageLists() error {
 	pm.inventory = nil
 	pm.updates = nil
+	pm.brewChanged = false
+	updates, appleErr := scanAppleUpdates()
+	pm.updates, pm.appleScanFailed = updates, appleErr != nil
+	brewErr := pm.refreshHomebrewUpdates()
+	if appleErr != nil && brewErr != nil {
+		return fmt.Errorf("%v; %w", appleErr, brewErr)
+	}
+	if appleErr != nil {
+		return appleErr
+	}
+	return brewErr
+}
+
+func scanAppleUpdates() ([]OsPackage, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), 90*time.Second)
 	defer cancel()
 	cmd := exec.CommandContext(ctx, "/usr/sbin/softwareupdate", "--list")
@@ -131,12 +148,11 @@ func (pm *MacOSPackageManager) UpdatePackageLists() error {
 	out, err := cmd.CombinedOutput()
 	if err != nil {
 		if ctx.Err() != nil {
-			return fmt.Errorf("softwareupdate --list: %w", ctx.Err())
+			return nil, fmt.Errorf("softwareupdate --list: %w", ctx.Err())
 		}
-		return fmt.Errorf("softwareupdate --list: %w: %s", err, strings.TrimSpace(string(out)))
+		return nil, fmt.Errorf("softwareupdate --list: %w: %s", err, strings.TrimSpace(string(out)))
 	}
-	pm.updates, err = parseAppleUpdates(string(out))
-	return err
+	return parseAppleUpdates(string(out))
 }
 
 var appleUpdateVersion = regexp.MustCompile(`, Version: ([^,]+),`)
@@ -175,5 +191,10 @@ func parseAppleUpdates(output string) ([]OsPackage, error) {
 	return updates, nil
 }
 
-func (pm *MacOSPackageManager) BuildPackageList() []OsPackage { return pm.updates }
-func (pm *MacOSPackageManager) UpdateCounts() Updates         { return countPackageUpdates(pm.updates) }
+func (pm *MacOSPackageManager) BuildPackageList() []OsPackage {
+	return append(pm.updates, pm.brewUpdates...)
+}
+
+func (pm *MacOSPackageManager) UpdateCounts() Updates {
+	return countPackageUpdates(pm.BuildPackageList())
+}
