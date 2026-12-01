@@ -179,6 +179,8 @@ func getOsInformation() OperatingSystem {
 
 func systemRelease() map[string]string {
 	switch agent.linux {
+	case "macos":
+		return macOSRelease()
 	case "freebsd":
 		version, err := runner.Run("freebsd-version", "-u")
 		if err != nil {
@@ -221,8 +223,12 @@ func parseOsRelease(content string) map[string]string {
 }
 
 func getTotalMemory() string {
-	if agent.linux == "freebsd" || agent.linux == "openbsd" {
-		out, err := runner.Run("sysctl", "-n", "hw.physmem")
+	if agent.linux == "freebsd" || agent.linux == "openbsd" || agent.linux == "macos" {
+		key := "hw.physmem"
+		if agent.linux == "macos" {
+			key = "hw.memsize"
+		}
+		out, err := runner.Run("sysctl", "-n", key)
 		if bytes, parseErr := strconv.ParseUint(strings.TrimSpace(out), 10, 64); err == nil && parseErr == nil {
 			return fmt.Sprintf("%d kB", bytes/1024)
 		}
@@ -238,6 +244,12 @@ func getTotalMemory() string {
 }
 
 func getCPUName() string {
+	if agent.linux == "macos" {
+		if out, err := runner.Run("/usr/sbin/sysctl", "-n", "machdep.cpu.brand_string"); err == nil {
+			return strings.TrimSpace(out)
+		}
+		return "Unknown"
+	}
 	if agent.linux == "freebsd" || agent.linux == "openbsd" {
 		if out, err := runner.Run("sysctl", "-n", "hw.model"); err == nil {
 			return strings.TrimSpace(out)

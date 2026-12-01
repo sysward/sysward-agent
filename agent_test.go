@@ -29,7 +29,7 @@ func TestNewAgent(t *testing.T) {
 		f.On("ReadFile", "config.json").Return(config_json, nil)
 		r.On("Run", "python", []string{"trex.py"}).Return("", nil)
 		fileReader = f
-		agent.Startup()
+		agent.startup("linux")
 		So(agent.runner, ShouldHaveSameTypeAs, SyswardRunner{})
 		So(agent.fileReader, ShouldHaveSameTypeAs, SyswardFileReader{})
 		So(agent.packageManager, ShouldHaveSameTypeAs, DebianPackageManager{})
@@ -86,7 +86,7 @@ func TestAgentStartup(t *testing.T) {
 		agent := NewAgent()
 		runner = r
 		fileReader = f
-		agent.Startup()
+		agent.startup("linux")
 		api = SyswardApi{httpClient: http.Client{}}
 		f.Mock.AssertExpectations(t)
 		r.Mock.AssertExpectations(t)

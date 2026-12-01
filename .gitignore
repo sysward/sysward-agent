@@ -9,3 +9,4 @@ sysward_amd64
 
 /sysward_freebsd_*
 /sysward_openbsd_*
+/sysward_darwin_*

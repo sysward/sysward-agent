@@ -26,7 +26,12 @@ build_agent:
 	GOOS=freebsd GOARCH=arm64 CGO_ENABLED=0 go build -ldflags "-s -X main.Version=`date -u +%Y%m%d`${BUILD_NUMBER}" -o sysward_freebsd_arm64
 	GOOS=openbsd GOARCH=amd64 CGO_ENABLED=0 go build -ldflags "-s -X main.Version=`date -u +%Y%m%d`${BUILD_NUMBER}" -o sysward_openbsd_amd64
 	GOOS=openbsd GOARCH=arm64 CGO_ENABLED=0 go build -ldflags "-s -X main.Version=`date -u +%Y%m%d`${BUILD_NUMBER}" -o sysward_openbsd_arm64
+	$(MAKE) build_macos
 	echo -n `date -u +%Y%m%d`${BUILD_NUMBER} > version
+
+.PHONY: build_macos
+build_macos:
+	GOOS=darwin GOARCH=arm64 CGO_ENABLED=0 go build -ldflags "-s -X main.Version=`date -u +%Y%m%d`${BUILD_NUMBER}" -o sysward_darwin_arm64
 
 docker: docker_build docker_run
 

@@ -5,6 +5,7 @@ import "encoding/json"
 type AgentData struct {
 	Packages           []OsPackage        `json:"packages"`
 	SystemUpdates      Updates            `json:"system_updates"`
+	PackageScanFailed  bool               `json:"package_scan_failed,omitempty"`
 	OperatingSystem    OperatingSystem    `json:"operating_system"`
 	Sources            []Source           `json:"sources"`
 	InstalledPackages  []string           `json:"installed_packages"`

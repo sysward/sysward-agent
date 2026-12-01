@@ -48,15 +48,22 @@ func NewAgent() *Agent {
 var interval *time.Duration
 
 func (a *Agent) Startup() {
+	a.startup(runtime.GOOS)
+}
+
+func (a *Agent) startup(platform string) {
 	verifyRoot()
 
-	if runtime.GOOS == "freebsd" {
+	if platform == "darwin" {
+		a.packageManager = &MacOSPackageManager{}
+		a.linux = "macos"
+	} else if platform == "freebsd" {
 		if err := bootstrapFreeBSDPkg(); err != nil {
 			panic(err)
 		}
 		a.packageManager = &FreeBSDPackageManager{}
 		a.linux = "freebsd"
-	} else if runtime.GOOS == "openbsd" {
+	} else if platform == "openbsd" {
 		a.packageManager = &OpenBSDPackageManager{}
 		a.linux = "openbsd"
 	} else if fileReader.FileExists("/etc/apt") {
@@ -102,7 +109,7 @@ var DefaultDialer = &net.Dialer{Timeout: 2 * time.Second, KeepAlive: 2 * time.Se
 
 func GetHttpClient() http.Client {
 	tr := &http.Transport{
-		TLSClientConfig:     &tls.Config{InsecureSkipVerify: true},
+		TLSClientConfig:     &tls.Config{InsecureSkipVerify: runtime.GOOS != "darwin"},
 		Dial:                DefaultDialer.Dial,
 		TLSHandshakeTimeout: 2 * time.Second,
 	}
@@ -145,7 +152,7 @@ func PingApi() {
 	logging.LogMsg(fmt.Sprintf("finished pinging %s", time.Now()))
 }
 
-func UnregisterAgent() {
+func UnregisterAgent() error {
 	logging.LogMsg(fmt.Sprintf("unregister %s", time.Now()))
 	client := GetHttpClient()
 	data := url.Values{}
@@ -153,18 +160,26 @@ func UnregisterAgent() {
 
 	req, err := http.NewRequest("POST", config.unregisterAgentUrl(), bytes.NewBufferString(data.Encode()))
 	if err != nil {
-		logging.LogMsg(fmt.Sprintf("[fatal unregister]: %s", err))
-		return
+		return err
 	}
-	req.Header.Add("X-Sysward-Uid", getSystemUID())
+	uid := getSystemUID()
+	query := req.URL.Query()
+	query.Set("uid", uid)
+	req.URL.RawQuery = query.Encode()
+	req.Header.Add("X-Sysward-Uid", uid)
 	req.Header.Add("Content-Type", "application/x-www-form-urlencoded")
 	req.Header.Add("Content-Length", strconv.Itoa(len(data.Encode())))
 
-	_, err = client.Do(req)
+	resp, err := client.Do(req)
 	if err != nil {
-		logging.LogMsg(fmt.Sprintf("[fatal unregister]: %s", err))
+		return err
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode < http.StatusOK || resp.StatusCode >= http.StatusMultipleChoices {
+		return fmt.Errorf("unregister returned %s", resp.Status)
 	}
 	logging.LogMsg(fmt.Sprintf("finished unregistering %s", time.Now()))
+	return nil
 }
 
 func (a *Agent) Run() {
@@ -174,8 +189,9 @@ func (a *Agent) Run() {
 	PingApi()
 
 	logging.LogMsg("package list update - start")
-	if err := packageManager.UpdatePackageLists(); err != nil {
-		logging.LogMsg(fmt.Sprintf("refreshing package lists: %v", err))
+	listError := packageManager.UpdatePackageLists()
+	if listError != nil {
+		logging.LogMsg(fmt.Sprintf("refreshing package lists: %v", listError))
 	}
 
 	logging.LogMsg("package list update - finish")
@@ -200,6 +216,7 @@ func (a *Agent) Run() {
 	agentData := AgentData{
 		Packages:           packages,
 		SystemUpdates:      counts,
+		PackageScanFailed:  a.linux == "macos" && listError != nil,
 		OperatingSystem:    operatingSystem,
 		Sources:            sources,
 		InstalledPackages:  installedPackages,
@@ -222,8 +239,9 @@ func (a *Agent) Run() {
 	err = api.CheckIn(agentData)
 	if err != nil {
 		logging.LogMsg(fmt.Sprintf("[fatal] %s", err))
+	} else {
+		markInventorySent(agentData.InstalledInventory, time.Now())
 	}
-	markInventorySent(agentData.InstalledInventory, time.Now())
 	logging.LogMsg("Agent finished")
 }
 
@@ -330,7 +348,7 @@ func CheckScriptUpdates() {
 }
 
 func CheckForUpdate() {
-	if os.Getenv("SKIP_UPDATES") == "true" || config.Config().SkipSelfUpdate {
+	if runtime.GOOS == "darwin" || os.Getenv("SKIP_UPDATES") == "true" || config.Config().SkipSelfUpdate {
 		return
 	}
 
@@ -451,23 +469,30 @@ func main() {
 	}
 
 	// if we're not installing the agent, back off
-	if !installingAgent {
+	if !installingAgent && !unregisterAgent {
 		rand.Seed(time.Now().Unix())
 		sleepTime := rand.Intn(59) + 1
 		logging.LogMsg(fmt.Sprintf("Random backoff time: %d", sleepTime))
 		time.Sleep(time.Duration(sleepTime) * time.Second)
 	}
 
-	// TODO: moving this into Startup() caused panics, investigate
-	CheckIfAgentIsRunning()
+	// launchd serializes runs of the macOS service.
+	if runtime.GOOS != "darwin" {
+		CheckIfAgentIsRunning()
+	}
 	agent.Startup()
 
 	if unregisterAgent {
-		UnregisterAgent()
+		if err := UnregisterAgent(); err != nil {
+			logging.LogMsg("Could not unregister SysWard")
+			os.Exit(1)
+		}
 		os.Exit(0)
 	}
 
-	agent.InstallCron()
+	if runtime.GOOS != "darwin" {
+		agent.InstallCron()
+	}
 
 	// set Protocol to https if getting a 301 moved
 	client := GetHttpClient()
