@@ -213,10 +213,19 @@ func (a *Agent) Run() {
 	installedPackages := packageManager.BuildInstalledPackageList()
 	installedInventory := packageManager.BuildInstalledInventory()
 
+	var macOSMode string
+	if macOS, ok := packageManager.(*MacOSPackageManager); ok {
+		macOSMode = macOS.updateMode()
+		if macOSMode == "local" && listError == nil {
+			macOS.checkUpdateRequest()
+		}
+	}
+
 	agentData := AgentData{
 		Packages:           packages,
 		SystemUpdates:      counts,
 		PackageScanFailed:  a.linux == "macos" && listError != nil,
+		MacOSUpdateMode:    macOSMode,
 		OperatingSystem:    operatingSystem,
 		Sources:            sources,
 		InstalledPackages:  installedPackages,
