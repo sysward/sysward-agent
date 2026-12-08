@@ -12,13 +12,13 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strconv"
 	"strings"
 	"time"
 )
 
 const agentReleaseURL = "https://updates.sysward.com"
-const macReleaseManifest = "macos-arm64.release"
 const agentBinaryLimit = 128 << 20
 
 func agentReleaseBase(value string) (*url.URL, error) {
@@ -60,9 +60,31 @@ func releaseDownload(ctx context.Context, client *http.Client, location string) 
 	return response.Body, nil
 }
 
+// macReleasePaths names the release a Mac of the given GOARCH follows: the
+// manifest, and the directory holding the versioned binaries. An architecture
+// SysWard does not publish for is an error, never a fallback to another build.
+func macReleasePaths(goarch string) (manifest, directory string, err error) {
+	switch goarch {
+	case "arm64":
+		return "macos-arm64.release", "macos-arm64", nil
+	case "amd64":
+		return "macos-amd64.release", "macos-amd64", nil
+	}
+	return "", "", fmt.Errorf("no macOS agent release for %s", goarch)
+}
+
 func updateMacOSAgent(ctx context.Context, client *http.Client, base *url.URL, destination string, installed int64,
 	verify func(context.Context, string, int64) error) (bool, error) {
-	manifest, err := releaseDownload(ctx, client, base.String()+"/"+macReleaseManifest)
+	return updateMacOSAgentFor(runtime.GOARCH, ctx, client, base, destination, installed, verify)
+}
+
+func updateMacOSAgentFor(goarch string, ctx context.Context, client *http.Client, base *url.URL, destination string, installed int64,
+	verify func(context.Context, string, int64) error) (bool, error) {
+	manifestName, directory, err := macReleasePaths(goarch)
+	if err != nil {
+		return false, err
+	}
+	manifest, err := releaseDownload(ctx, client, base.String()+"/"+manifestName)
 	if err != nil {
 		return false, err
 	}
@@ -87,7 +109,7 @@ func updateMacOSAgent(ctx context.Context, client *http.Client, base *url.URL, d
 		return false, nil
 	}
 
-	body, err := releaseDownload(ctx, client, base.String()+"/macos-arm64/"+fields[0]+"/sysward")
+	body, err := releaseDownload(ctx, client, base.String()+"/"+directory+"/"+fields[0]+"/sysward")
 	if err != nil {
 		return false, err
 	}

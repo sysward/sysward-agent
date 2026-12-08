@@ -9,6 +9,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"runtime"
 	"sync/atomic"
 	"testing"
 
@@ -19,13 +20,19 @@ func TestMacOSAgentSelfUpdate(t *testing.T) {
 	artifact := []byte("replacement agent")
 	digest := sha256.Sum256(artifact)
 	manifest := fmt.Sprintf("20 %x\n", digest)
+	// The release this build follows is keyed by its own architecture, so the
+	// server serves the paths for runtime.GOARCH and nothing else.
+	wantManifest, wantDirectory := "macos-arm64.release", "macos-arm64"
+	if runtime.GOARCH == "amd64" {
+		wantManifest, wantDirectory = "macos-amd64.release", "macos-amd64"
+	}
 	var requests int32
 	var corrupt int32
 	release := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
-		case "/macos-arm64.release":
+		case "/" + wantManifest:
 			fmt.Fprint(w, manifest)
-		case "/macos-arm64/20/sysward":
+		case "/" + wantDirectory + "/20/sysward":
 			atomic.AddInt32(&requests, 1)
 			if atomic.LoadInt32(&corrupt) != 0 {
 				w.Write([]byte("corrupt transfer"))
@@ -80,4 +87,72 @@ func TestMacOSAgentSelfUpdate(t *testing.T) {
 	require.NoError(t, err)
 	require.False(t, updated)
 	require.Equal(t, int32(3), atomic.LoadInt32(&requests))
+}
+
+func TestMacReleasePaths(t *testing.T) {
+	for _, tc := range []struct {
+		goarch, manifest, directory string
+	}{
+		{"arm64", "macos-arm64.release", "macos-arm64"},
+		{"amd64", "macos-amd64.release", "macos-amd64"},
+	} {
+		manifest, directory, err := macReleasePaths(tc.goarch)
+		require.NoError(t, err, tc.goarch)
+		require.Equal(t, tc.manifest, manifest, tc.goarch)
+		require.Equal(t, tc.directory, directory, tc.goarch)
+	}
+	for _, goarch := range []string{"", "386", "arm", "ppc64le", "ARM64", "x86_64"} {
+		manifest, directory, err := macReleasePaths(goarch)
+		require.Error(t, err, goarch)
+		require.Empty(t, manifest)
+		require.Empty(t, directory)
+	}
+}
+
+// Each architecture fetches its own manifest and its own binary, and never the
+// other's. An architecture with no release fetches nothing.
+func TestMacOSAgentSelfUpdateUsesTheArchitecturesRelease(t *testing.T) {
+	for _, goarch := range []string{"arm64", "amd64"} {
+		t.Run(goarch, func(t *testing.T) {
+			artifact := []byte("replacement agent for " + goarch)
+			digest := sha256.Sum256(artifact)
+			var paths []string
+			release := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				paths = append(paths, r.URL.Path)
+				switch r.URL.Path {
+				case "/macos-" + goarch + ".release":
+					fmt.Fprintf(w, "20 %x\n", digest)
+				case "/macos-" + goarch + "/20/sysward":
+					w.Write(artifact)
+				default:
+					http.NotFound(w, r)
+				}
+			}))
+			defer release.Close()
+			base, err := agentReleaseBase(release.URL)
+			require.NoError(t, err)
+			target := filepath.Join(t.TempDir(), "sysward")
+			require.NoError(t, os.WriteFile(target, []byte("installed"), 0755))
+
+			updated, err := updateMacOSAgentFor(goarch, context.Background(), release.Client(), base, target, 19,
+				func(context.Context, string, int64) error { return nil })
+			require.NoError(t, err)
+			require.True(t, updated)
+			require.Equal(t, []string{"/macos-" + goarch + ".release", "/macos-" + goarch + "/20/sysward"}, paths)
+			got, err := os.ReadFile(target)
+			require.NoError(t, err)
+			require.Equal(t, artifact, got)
+		})
+	}
+
+	paths := 0
+	release := httptest.NewTLSServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) { paths++ }))
+	defer release.Close()
+	base, err := agentReleaseBase(release.URL)
+	require.NoError(t, err)
+	updated, err := updateMacOSAgentFor("386", context.Background(), release.Client(), base, filepath.Join(t.TempDir(), "sysward"), 19,
+		func(context.Context, string, int64) error { return nil })
+	require.Error(t, err)
+	require.False(t, updated)
+	require.Zero(t, paths, "no request for an architecture without a release")
 }
