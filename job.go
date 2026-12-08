@@ -23,6 +23,8 @@ func (job *Job) run() {
 		err = packageManager.HoldPackage(job.PackageName)
 	} else if job.JobType == "unhold-package" {
 		err = packageManager.UnholdPackage(job.PackageName)
+	} else if job.JobType == rebootJobType {
+		err = runRebootJob()
 	} else {
 		err = errors.New(fmt.Sprintf("[job] Unknown job type: %s", job.JobType))
 	}
@@ -38,7 +40,16 @@ func (job *Job) run() {
 }
 
 func runAllJobs(jobs []Job) {
-	for index, job := range jobs {
+	rebootScheduled := false
+	for index, job := range rebootLast(jobs) {
+		if job.JobType == rebootJobType {
+			if rebootScheduled {
+				// The restart is already on its way: this job is done too.
+				api.JobPostBack(job)
+				continue
+			}
+			rebootScheduled = true
+		}
 		logging.LogMsg(fmt.Sprintf("Running job %d", index))
 		job.run()
 		PingApi()

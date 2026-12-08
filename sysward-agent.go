@@ -229,6 +229,7 @@ func (a *Agent) Run() {
 		InstalledPackages:  installedPackages,
 		InstalledInventory: inventoryToSend(installedInventory, time.Now(), installingAgent),
 		RebootRequired:     rebootRequired(),
+		Capabilities:       agentCapabilities(),
 	}
 	if isMac {
 		agentData.MacOSUpdateMode = macOS.updateMode()
