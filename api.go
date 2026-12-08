@@ -14,6 +14,7 @@ import (
 type WebApi interface {
 	JobPostBack(Job)
 	JobFailure(Job, string)
+	JobSkipped(Job, string)
 	GetJobs() string
 	CheckIn(AgentData) error
 }
@@ -81,48 +82,53 @@ func (r SyswardApi) GetJobs() string {
 
 func (r SyswardApi) JobFailure(job Job, error_string string) {
 	logging.LogMsg("Posting job FAIL")
-	client := r.httpClient
-	data := struct {
+	r.postJobResult(struct {
 		JobId        int    `json:"job_id"`
 		Status       string `json:"status"`
 		ErrorMessage string `json:"error_message"`
-	}{
-		job.JobId,
-		"failure",
-		error_string,
-	}
-	o, err := json.Marshal(data)
-	if err != nil {
-		panic(err)
-	}
-	post_data := strings.NewReader(string(o))
-	req, err := http.NewRequest("POST", config.fetchJobPostbackUrl(), post_data)
-	req.Header.Add("X-Sysward-Uid", getSystemUID())
-	_, err = client.Do(req)
-	if err != nil {
-		fmt.Println("Error posting to: " + config.fetchJobPostbackUrl())
-		panic(err)
-	}
+	}{job.JobId, "failure", error_string})
 }
 
 func (r SyswardApi) JobPostBack(job Job) {
-	client := r.httpClient
-	data := struct {
+	r.postJobResult(struct {
 		JobId  int    `json:"job_id"`
 		Status string `json:"status"`
-	}{
-		job.JobId,
-		"success",
-	}
+	}{job.JobId, "success"})
+}
+
+// JobSkipped reports a job the agent decided not to run, with the reason. It
+// is only used for a restart the host turned out not to need.
+func (r SyswardApi) JobSkipped(job Job, reason string) {
+	r.postJobResult(struct {
+		JobId        int    `json:"job_id"`
+		Status       string `json:"status"`
+		ErrorMessage string `json:"error_message"`
+	}{job.JobId, "skipped", reason})
+}
+
+// postJobResult sends a job's result. A result that cannot be delivered is
+// logged and the run goes on: the work is already done (for a restart, the
+// system has already been told to go down), and the rest of the run, the
+// check-in above all, is still worth doing.
+func (r SyswardApi) postJobResult(data interface{}) {
 	o, err := json.Marshal(data)
 	if err != nil {
 		panic(err)
 	}
-	post_data := strings.NewReader(string(o))
-	req, err := http.NewRequest("POST", config.fetchJobPostbackUrl(), post_data)
-	req.Header.Add("X-Sysward-Uid", getSystemUID())
-	_, err = client.Do(req)
+	url := config.fetchJobPostbackUrl()
+	req, err := http.NewRequest("POST", url, strings.NewReader(string(o)))
 	if err != nil {
-		panic(err)
+		logging.LogMsg(fmt.Sprintf("Error building the job report for %s: %s", url, err))
+		return
+	}
+	req.Header.Add("X-Sysward-Uid", getSystemUID())
+	resp, err := r.httpClient.Do(req)
+	if err != nil {
+		logging.LogMsg(fmt.Sprintf("Error posting the job report to %s: %s", url, err))
+		return
+	}
+	resp.Body.Close()
+	if resp.StatusCode >= 300 {
+		logging.LogMsg(fmt.Sprintf("The job report to %s was answered with status %d", url, resp.StatusCode))
 	}
 }

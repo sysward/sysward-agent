@@ -24,7 +24,9 @@ func (job *Job) run() {
 	} else if job.JobType == "unhold-package" {
 		err = packageManager.UnholdPackage(job.PackageName)
 	} else if job.JobType == rebootJobType {
-		err = runRebootJob()
+		// A restart reports for itself: it can also be skipped.
+		runRebootJob(*job)
+		return
 	} else {
 		err = errors.New(fmt.Sprintf("[job] Unknown job type: %s", job.JobType))
 	}
@@ -48,7 +50,11 @@ func runAllJobs(jobs []Job) {
 				api.JobPostBack(job)
 				continue
 			}
-			rebootScheduled = true
+			logging.LogMsg(fmt.Sprintf("Running job %d", index))
+			// Only a restart that was in fact scheduled covers a later one.
+			rebootScheduled = runRebootJob(job)
+			PingApi()
+			continue
 		}
 		logging.LogMsg(fmt.Sprintf("Running job %d", index))
 		job.run()

@@ -2,6 +2,7 @@ package main
 
 import (
 	"encoding/json"
+	"errors"
 	"testing"
 
 	. "github.com/smartystreets/goconvey/convey"
@@ -86,10 +87,28 @@ func TestRebootRequired(t *testing.T) {
 		Convey("for suse flavors", func() {
 			agent.linux = "suse"
 			r := new(MockRunner)
-			r.On("Run", "zypper", []string{"ps", "-s"}).
-				Return("You may wish to restart these processes.", nil)
+			// "zypper needs-rebooting" says it with its exit status: 102.
+			oldExit := exitCode
+			defer func() { exitCode = oldExit }()
+			needed := errors.New("exit status 102")
+			other := errors.New("exit status 1")
+			exitCode = func(err error) int {
+				switch err {
+				case nil:
+					return 0
+				case needed:
+					return 102
+				}
+				return 1
+			}
+			r.On("Run", "zypper", []string{"needs-rebooting"}).Return("Reboot is suggested.", needed).Once()
+			r.On("Run", "zypper", []string{"needs-rebooting"}).Return("Reboot is probably not necessary.", nil).Once()
+			// An older zypper without the command: not a reason to restart.
+			r.On("Run", "zypper", []string{"needs-rebooting"}).Return("Unknown command", other).Once()
 			runner = r
 			So(rebootRequired(), ShouldEqual, true)
+			So(rebootRequired(), ShouldEqual, false)
+			So(rebootRequired(), ShouldEqual, false)
 			r.Mock.AssertExpectations(t)
 		})
 	})

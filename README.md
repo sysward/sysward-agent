@@ -19,7 +19,7 @@ Keep BSD base systems updated with the operating system's own tooling. The agent
 
 A SysWard group can ask for hosts to be restarted inside its maintenance window after patching. The setting is off unless someone turns it on for the group. The Linux agent tells SysWard at check-in that it runs restart jobs; SysWard sends one only to an agent that says so, for a host that reports it needs a restart, after the host's upgrades have finished.
 
-The agent schedules the restart one minute ahead (`shutdown -r +1`, or `reboot` after a minute where there is no `shutdown` command), reports the job, and finishes its check-in. A restart runs after every other job the agent was handed in the same run. Agents on macOS, FreeBSD and OpenBSD do not run restart jobs.
+When a restart job arrives the agent first checks again whether the host needs a restart. If it does not, because it was restarted since its last check-in, the agent does nothing and reports the job as skipped. Otherwise the agent schedules the restart one minute ahead (`shutdown -r +1`, or `reboot` after a minute where there is no `shutdown` command), reports the job, and finishes its check-in. The commands are also looked for in `/usr/sbin` and `/sbin`, which cron's `PATH` often leaves out. On SUSE the agent reads `zypper needs-rebooting` to tell whether a restart is needed. A restart runs after every other job the agent was handed in the same run. Agents on macOS, FreeBSD and OpenBSD do not run restart jobs.
 
 ## macOS and Homebrew
 

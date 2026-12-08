@@ -1,6 +1,7 @@
 package main
 
 import (
+	"github.com/stretchr/testify/require"
 	"io"
 	"io/ioutil"
 	"net/http"
@@ -127,4 +128,39 @@ func TestApiCheckIn(t *testing.T) {
 
 	})
 
+}
+
+// A report that cannot be delivered is logged, and the run goes on: for a
+// restart the system has already been told to go down.
+func TestAJobReportThatCannotBeDeliveredDoesNotStopTheRun(t *testing.T) {
+	oldAPI, oldConfig := api, config
+	defer func() { api, config = oldAPI, oldConfig }()
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {}))
+	url := server.URL
+	server.Close() // nothing listens there now
+	real := SyswardApi{httpClient: http.Client{}}
+	c := new(MockConfig)
+	c.On("fetchJobPostbackUrl").Return(url)
+	config = c
+	require.NotPanics(t, func() {
+		real.JobPostBack(Job{JobId: 1})
+		real.JobFailure(Job{JobId: 2}, "failed")
+		real.JobSkipped(Job{JobId: 3}, rebootNotNeeded)
+	})
+}
+
+func TestApiJobSkipped(t *testing.T) {
+	oldAPI, oldConfig := api, config
+	defer func() { api, config = oldAPI, oldConfig }()
+	posted := ""
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		body, _ := ioutil.ReadAll(r.Body)
+		posted = string(body)
+	}))
+	defer server.Close()
+	c := new(MockConfig)
+	c.On("fetchJobPostbackUrl").Return(server.URL)
+	config = c
+	SyswardApi{httpClient: http.Client{}}.JobSkipped(Job{JobId: 4}, rebootNotNeeded)
+	require.Equal(t, `{"job_id":4,"status":"skipped","error_message":"the host does not need a restart"}`, posted)
 }

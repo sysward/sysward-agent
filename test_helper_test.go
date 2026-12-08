@@ -122,6 +122,11 @@ func (r *MockSyswardApi) JobPostBack(job Job) {
 	return
 }
 
+func (r *MockSyswardApi) JobSkipped(job Job, reason string) {
+	r.Mock.Called(job, reason)
+	return
+}
+
 func (r *MockSyswardApi) CheckIn(agentData AgentData) error {
 	args := r.Mock.Called(agentData)
 	return args.Error(0)

@@ -15,8 +15,15 @@ import (
 func withRebootSeams(t *testing.T, goos string, present ...string) *[][]string {
 	t.Helper()
 	oldGOOS, oldLook, oldStart, oldRunner := rebootGOOS, lookPath, startDetached, runner
-	t.Cleanup(func() { rebootGOOS, lookPath, startDetached, runner = oldGOOS, oldLook, oldStart, oldRunner })
+	oldNeeds, oldExec := needsRestart, isExecutable
+	t.Cleanup(func() {
+		rebootGOOS, lookPath, startDetached, runner = oldGOOS, oldLook, oldStart, oldRunner
+		needsRestart, isExecutable = oldNeeds, oldExec
+	})
 	rebootGOOS = goos
+	// The fake host needs a restart and has nothing in sbin unless a test says otherwise.
+	needsRestart = func() bool { return true }
+	isExecutable = func(string) bool { return false }
 	lookPath = func(name string) (string, error) {
 		for _, p := range present {
 			if p == name {
@@ -165,4 +172,70 @@ func TestAFailedRestartIsReportedAsFailed(t *testing.T) {
 	a.AssertExpectations(t)
 	a.AssertNotCalled(t, "JobPostBack", mock.Anything)
 	require.Empty(t, *started)
+}
+
+// The server decides from the host's last report, which can be older than the
+// host's latest boot. A host that does not need a restart does none, and says so.
+func TestARestartTheHostDoesNotNeedIsSkipped(t *testing.T) {
+	started := withRebootSeams(t, "linux", "shutdown", "reboot")
+	oldAPI := api
+	t.Cleanup(func() { api = oldAPI })
+	needsRestart = func() bool { return false }
+	r := new(MockRunner)
+	runner = r
+	a := new(MockSyswardApi)
+	job := Job{JobId: 11, JobType: "reboot"}
+	a.On("JobSkipped", job, rebootNotNeeded).Return().Once()
+	api = a
+
+	job.run()
+
+	a.AssertExpectations(t)
+	a.AssertNotCalled(t, "JobPostBack", mock.Anything)
+	a.AssertNotCalled(t, "JobFailure", mock.Anything, mock.Anything)
+	r.AssertNotCalled(t, "Run", mock.Anything, mock.Anything)
+	require.Empty(t, *started)
+}
+
+// Two restart jobs in a batch, and the first cannot be scheduled: the second
+// is tried too and is not reported as done on the strength of the first.
+func TestAFailedRestartDoesNotCoverTheNextOne(t *testing.T) {
+	withRebootSeams(t, "linux", "shutdown")
+	oldAPI, oldReader := api, fileReader
+	t.Cleanup(func() { api, fileReader = oldAPI, oldReader })
+	r := new(MockRunner)
+	r.On("Run", "shutdown", mock.Anything).Return("no", errors.New("exit status 1")).Once()
+	r.On("Run", "shutdown", mock.Anything).Return("", nil).Once()
+	runner = r
+	a := new(MockSyswardApi)
+	first, second, third := Job{JobId: 1, JobType: "reboot"}, Job{JobId: 2, JobType: "reboot"}, Job{JobId: 3, JobType: "reboot"}
+	a.On("JobFailure", first, "[job] scheduling the restart failed: exit status 1: no").Return().Once()
+	a.On("JobPostBack", second).Return().Once()
+	a.On("JobPostBack", third).Return().Once()
+	f := new(MockReader)
+	f.On("ReadFile", "/opt/sysward/bin/uid").Return([]byte("uid123"), nil)
+	f.On("FileExists", "/opt/sysward/bin/uid").Return(true)
+	api, fileReader = a, f
+
+	runAllJobs([]Job{first, second, third})
+
+	a.AssertExpectations(t)
+	r.AssertExpectations(t)
+}
+
+// Cron runs the agent with a PATH that has no sbin on most systems.
+func TestRestartCommandsAreFoundInSbinWithoutPath(t *testing.T) {
+	started := withRebootSeams(t, "linux")
+	isExecutable = func(path string) bool { return path == "/usr/sbin/shutdown" }
+	r := new(MockRunner)
+	r.On("Run", "/usr/sbin/shutdown", []string{"-r", "+1", rebootMessage}).Return("", nil).Once()
+	runner = r
+	require.NoError(t, scheduleReboot())
+	r.AssertExpectations(t)
+	require.Empty(t, *started)
+
+	started = withRebootSeams(t, "linux")
+	isExecutable = func(path string) bool { return path == "/sbin/reboot" }
+	require.NoError(t, scheduleReboot())
+	require.Equal(t, [][]string{{"sh", "-c", "sleep 60 && /sbin/reboot"}}, *started)
 }
