@@ -1,0 +1,122 @@
+#!/bin/sh
+# Connects this host to SysWard: writes the agent's configuration and runs the
+# agent once. After that the agent runs every five minutes from /etc/crontab,
+# which it sets up itself.
+set -eu
+
+usage() {
+    cat <<'USAGE'
+Usage: API_KEY=<key> sysward-agent-setup [options]
+
+Connects this host to SysWard. The key is on the "Add a host" page of the
+SysWard dashboard. It is read from the API_KEY environment variable or from a
+file, never from the command line, where other users of the host could see it.
+
+  --api-key-file FILE   read the key from the first line of FILE
+  --url URL             SysWard address (default https://sysward.com, or SYSWARD_URL)
+  --group NAME          put the host in this group, creating it if needed
+  --no-self-update      the agent does not update itself: new versions then
+                        come only from the package manager
+  --force               write the configuration again on a host already set up
+  -h, --help            show this help
+USAGE
+}
+
+dir=/opt/sysward/bin
+url=${SYSWARD_URL:-https://sysward.com}
+key_file=
+group=
+skip_self_update=false
+force=false
+
+need() {
+    if [ $# -lt 2 ]; then
+        echo "sysward-agent-setup: $1 needs a value" >&2
+        exit 2
+    fi
+}
+
+while [ $# -gt 0 ]; do
+    case $1 in
+        --api-key-file) need "$@"; key_file=$2; shift 2 ;;
+        --api-key-file=*) key_file=${1#*=}; shift ;;
+        --url) need "$@"; url=$2; shift 2 ;;
+        --url=*) url=${1#*=}; shift ;;
+        --group) need "$@"; group=$2; shift 2 ;;
+        --group=*) group=${1#*=}; shift ;;
+        --no-self-update) skip_self_update=true; shift ;;
+        --force) force=true; shift ;;
+        -h|--help) usage; exit 0 ;;
+        *) echo "sysward-agent-setup: unknown option $1" >&2; usage >&2; exit 2 ;;
+    esac
+done
+
+if [ "$(id -u)" != 0 ]; then
+    echo "Run sysward-agent-setup as root." >&2
+    exit 1
+fi
+if [ ! -x "$dir/sysward" ]; then
+    echo "The agent is not in $dir. Install the sysward-agent package again." >&2
+    exit 1
+fi
+if [ -s "$dir/config.json" ] && [ "$force" = false ]; then
+    echo "This host is already set up. Use --force to write its configuration again."
+    exit 0
+fi
+
+key=${API_KEY:-}
+if [ -n "$key_file" ]; then
+    if [ ! -r "$key_file" ]; then
+        echo "Cannot read the key file." >&2
+        exit 1
+    fi
+    IFS= read -r key < "$key_file" || true
+fi
+case $key in
+    ''|*[!a-zA-Z0-9_-]*)
+        echo "Set API_KEY to the key from the SysWard dashboard, or use --api-key-file." >&2
+        exit 1
+        ;;
+esac
+
+url=${url%/}
+case $url in
+    http://*) protocol=http ;;
+    https://*) protocol=https ;;
+    *) echo "The SysWard address must start with http:// or https://." >&2; exit 1 ;;
+esac
+host=${url#*://}
+case $host in
+    ''|*/*|*'"'*|*\\*|*[[:space:][:cntrl:]]*)
+        echo "The SysWard address must be just the scheme and host, with an optional port." >&2
+        exit 1
+        ;;
+esac
+case $group in
+    *[[:cntrl:]]*) echo "The group name has characters that cannot be used." >&2; exit 1 ;;
+esac
+if [ "${#group}" -gt 100 ]; then
+    echo "The group name is too long." >&2
+    exit 1
+fi
+
+cd "$dir"
+tmp=$(mktemp "$dir/.config.XXXXXXXX")
+trap 'rm -f "$tmp"' EXIT
+trap 'exit 1' HUP INT TERM
+(
+    umask 077
+    printf '{"host":"%s","protocol":"%s","interval":"1m","api_key":"%s","skip_self_update":%s,"release_url":""}\n' \
+        "$host" "$protocol" "$key" "$skip_self_update" > "$tmp"
+)
+chmod 0600 "$tmp"
+mv -f "$tmp" config.json
+trap - EXIT
+
+echo "+ Running the agent"
+if [ -n "$group" ]; then
+    ./sysward -install -group "$group"
+else
+    ./sysward -install
+fi
+echo "+ This host now checks in every five minutes. Agent messages are tagged SYSWARD in the system log."
