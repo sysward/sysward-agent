@@ -1,0 +1,37 @@
+---
+# The key from the "Add a host" page of the SysWard dashboard. Required.
+# Keep it in a vault, not in a playbook.
+sysward_agent_api_key: ""
+
+# Your SysWard: https://sysward.com, or the address of your appliance.
+sysward_agent_url: "https://sysward.com"
+
+# Put the host in this group when it first registers, creating the group if
+# needed. Empty: no group.
+sysward_agent_group: ""
+
+# How the agent is installed:
+#   script   the install script your SysWard serves (works everywhere)
+#   package  the sysward-agent .deb or .rpm from a package repository
+sysward_agent_install_method: script
+
+# --- package method only -----------------------------------------------------
+
+# Address of the package repositories: the directory that holds apt/ and yum/.
+sysward_agent_repo_url: ""
+
+# The repositories' public signing key. The armored form is for yum, the
+# binary form for apt.
+sysward_agent_repo_key_url: "{{ sysward_agent_repo_url }}/sysward-agent-key.asc"
+sysward_agent_repo_apt_key_url: "{{ sysward_agent_repo_url }}/sysward-agent-key.gpg"
+
+# present keeps the installed version; latest upgrades the package on each run.
+sysward_agent_package_state: present
+
+# The agent keeps itself up to date by default. Set to false to have new
+# versions come only from the package manager.
+sysward_agent_self_update: true
+
+# Repositories and keys are fetched over https. Only a test against a local
+# repository should set this.
+sysward_agent_repo_allow_http: false

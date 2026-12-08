@@ -1,0 +1,88 @@
+---
+- name: Check the repository settings
+  ansible.builtin.assert:
+    that:
+      - sysward_agent_repo_url is match('^https://[A-Za-z0-9._:/-]+$') or
+        (sysward_agent_repo_allow_http | bool and sysward_agent_repo_url is match('^http://[A-Za-z0-9._:/-]+$'))
+      - sysward_agent_package_state in ['present', 'latest']
+      - ansible_facts['os_family'] in ['Debian', 'RedHat']
+    fail_msg: >-
+      The package method needs sysward_agent_repo_url (an https address) and a
+      Debian, Ubuntu or Red Hat family host. Use the script method elsewhere.
+    quiet: true
+
+- name: Set up the apt repository
+  when: ansible_facts['os_family'] == 'Debian'
+  block:
+    - name: Install what apt needs to fetch the repository
+      ansible.builtin.apt:
+        name: ca-certificates
+        state: present
+        update_cache: true
+        cache_valid_time: 3600
+
+    - name: Make the keyring directory
+      ansible.builtin.file:
+        path: /etc/apt/keyrings
+        state: directory
+        mode: "0755"
+
+    - name: Install the repository key
+      ansible.builtin.get_url:
+        url: "{{ sysward_agent_repo_apt_key_url }}"
+        dest: /etc/apt/keyrings/sysward-agent.gpg
+        mode: "0644"
+
+    - name: Add the repository
+      ansible.builtin.copy:
+        dest: /etc/apt/sources.list.d/sysward-agent.list
+        content: "deb [signed-by=/etc/apt/keyrings/sysward-agent.gpg] {{ sysward_agent_repo_url | regex_replace('/$', '') }}/apt stable main\n"
+        mode: "0644"
+      register: sysward_agent_apt_source
+
+    - name: Install the agent package
+      ansible.builtin.apt:
+        name: sysward-agent
+        state: "{{ sysward_agent_package_state }}"
+        update_cache: "{{ sysward_agent_apt_source is changed or sysward_agent_package_state == 'latest' }}"
+
+- name: Set up the yum repository
+  when: ansible_facts['os_family'] == 'RedHat'
+  block:
+    - name: Trust the repository key for packages
+      ansible.builtin.rpm_key:
+        key: "{{ sysward_agent_repo_key_url }}"
+        state: present
+
+    - name: Add the repository
+      ansible.builtin.yum_repository:
+        name: sysward-agent
+        description: SysWard agent
+        baseurl: "{{ sysward_agent_repo_url | regex_replace('/$', '') }}/yum"
+        gpgcheck: true
+        repo_gpgcheck: true
+        gpgkey: "{{ sysward_agent_repo_key_url }}"
+        enabled: true
+
+    # The key that signs the repository's index is kept apart from the rpm
+    # keyring, and dnf asks before it trusts one. This answers for it.
+    - name: Trust the repository key for the index
+      ansible.builtin.command:
+        argv: [dnf, -q, -y, makecache, --repo, sysward-agent]
+      changed_when: false
+
+    - name: Install the agent package
+      ansible.builtin.package:
+        name: sysward-agent
+        state: "{{ sysward_agent_package_state }}"
+
+- name: Connect the host to SysWard
+  ansible.builtin.command:
+    argv: >-
+      {{ ['sysward-agent-setup', '--url', sysward_agent_url | regex_replace('/$', '')]
+         + (['--group', sysward_agent_group] if sysward_agent_group else [])
+         + ([] if sysward_agent_self_update | bool else ['--no-self-update']) }}
+    creates: /opt/sysward/bin/config.json
+  environment:
+    API_KEY: "{{ sysward_agent_api_key }}"
+  no_log: true

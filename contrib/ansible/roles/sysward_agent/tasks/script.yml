@@ -1,0 +1,43 @@
+---
+# The install script downloads the agent, writes its configuration and runs it
+# once. It runs only on a host that is not connected yet.
+- name: Install what the install script needs
+  ansible.builtin.package:
+    name: [wget, ca-certificates]
+    state: present
+
+- name: Make a private directory for the install script
+  ansible.builtin.tempfile:
+    state: directory
+    prefix: sysward-install.
+  register: sysward_agent_tmp
+
+- name: Fetch and run the install script
+  block:
+    - name: Fetch the install script
+      ansible.builtin.get_url:
+        url: "{{ sysward_agent_url | regex_replace('/$', '') }}/install.sh"
+        dest: "{{ sysward_agent_tmp.path }}/install.sh"
+        mode: "0700"
+
+    - name: Run the install script
+      ansible.builtin.command:
+        argv: ["/bin/sh", "{{ sysward_agent_tmp.path }}/install.sh"]
+        creates: /opt/sysward/bin/config.json
+      environment:
+        API_KEY: "{{ sysward_agent_api_key }}"
+        SYSWARD_URL: "{{ sysward_agent_url | regex_replace('/$', '') }}"
+      no_log: true
+
+    # The install script takes no group. The agent names its group on a run
+    # of its own.
+    - name: Put the host in its group
+      ansible.builtin.command:
+        argv: ["./sysward", "-install", "-group", "{{ sysward_agent_group }}"]
+        chdir: /opt/sysward/bin
+      when: sysward_agent_group | length > 0
+  always:
+    - name: Remove the install script
+      ansible.builtin.file:
+        path: "{{ sysward_agent_tmp.path }}"
+        state: absent

@@ -1,0 +1,16 @@
+---
+# Test playbook: see run.sh. The base images have no Python, which Ansible
+# needs on the host it manages, so it is installed first.
+- name: Install the SysWard agent
+  hosts: all
+  gather_facts: false
+  pre_tasks:
+    - name: Install Python for Ansible
+      ansible.builtin.raw: >-
+        test -x /usr/bin/python3 ||
+        (apt-get update -q && DEBIAN_FRONTEND=noninteractive apt-get install -y -q python3 python3-apt)
+      changed_when: false
+    - name: Gather facts
+      ansible.builtin.setup:
+  roles:
+    - role: sysward_agent
