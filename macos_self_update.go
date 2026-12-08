@@ -146,9 +146,20 @@ func updateMacOSAgentFor(goarch string, ctx context.Context, client *http.Client
 	return true, nil
 }
 
+// macSignatureRequired says whether a Mac build for goarch carries a code
+// signature to check. Apple Silicon refuses to run unsigned code, and the Go
+// linker signs every arm64 build. Intel Macs run unsigned code and the linker
+// does not sign amd64 builds, so there is no signature to verify there: the
+// release checksum is what covers the download on both.
+func macSignatureRequired(goarch string) bool {
+	return goarch == "arm64"
+}
+
 func verifyMacOSAgent(ctx context.Context, path string, version int64) error {
-	if err := exec.CommandContext(ctx, "/usr/bin/codesign", "--verify", "--strict", path).Run(); err != nil {
-		return fmt.Errorf("verify macOS agent code signature: %w", err)
+	if macSignatureRequired(runtime.GOARCH) {
+		if err := exec.CommandContext(ctx, "/usr/bin/codesign", "--verify", "--strict", path).Run(); err != nil {
+			return fmt.Errorf("verify macOS agent code signature: %w", err)
+		}
 	}
 	return verifyAgentVersion(ctx, path, version)
 }

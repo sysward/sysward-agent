@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"runtime"
 	"sync/atomic"
@@ -155,4 +156,35 @@ func TestMacOSAgentSelfUpdateUsesTheArchitecturesRelease(t *testing.T) {
 	require.Error(t, err)
 	require.False(t, updated)
 	require.Zero(t, paths, "no request for an architecture without a release")
+}
+
+func TestMacSignatureRequiredOnlyOnAppleSilicon(t *testing.T) {
+	require.True(t, macSignatureRequired("arm64"))
+	require.False(t, macSignatureRequired("amd64"))
+}
+
+// The rule above rests on what the Go linker does: it signs darwin/arm64
+// builds and leaves darwin/amd64 builds unsigned. On a Mac, build one of each
+// and ask codesign, so a toolchain that changes either half fails here and not
+// on a customer's Mac, where the installer and the updater make this check.
+func TestGoSignsAppleSiliconBuildsAndNotIntelBuilds(t *testing.T) {
+	if runtime.GOOS != "darwin" {
+		t.Skip("needs codesign")
+	}
+	if testing.Short() {
+		t.Skip("builds two binaries")
+	}
+	dir := t.TempDir()
+	source := filepath.Join(dir, "main.go")
+	require.NoError(t, os.WriteFile(source, []byte("package main\n\nfunc main() {}\n"), 0600))
+	for goarch, signed := range map[string]bool{"arm64": true, "amd64": false} {
+		binary := filepath.Join(dir, "probe_"+goarch)
+		build := exec.Command("go", "build", "-o", binary, source)
+		build.Env = append(os.Environ(), "GOOS=darwin", "GOARCH="+goarch, "CGO_ENABLED=0")
+		out, err := build.CombinedOutput()
+		require.NoError(t, err, string(out))
+		err = exec.Command("/usr/bin/codesign", "--verify", "--strict", binary).Run()
+		require.Equal(t, signed, err == nil, "darwin/%s signed", goarch)
+		require.Equal(t, signed, macSignatureRequired(goarch), "the check asked of darwin/%s", goarch)
+	}
 }
