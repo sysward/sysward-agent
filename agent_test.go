@@ -180,6 +180,12 @@ UBUNTU_CODENAME=focal
 `), nil)
 	fileReader = f
 
+	// The check-in of a Linux agent, whatever system the tests run on: it
+	// lists the restart capability.
+	wasGOOS := rebootGOOS
+	rebootGOOS = "linux"
+	defer func() { rebootGOOS = wasGOOS }()
+
 	agentData := AgentData{
 		Packages:           packageManager.BuildPackageList(),
 		SystemUpdates:      packageManager.UpdateCounts(),
@@ -188,6 +194,7 @@ UBUNTU_CODENAME=focal
 		InstalledPackages:  packageManager.BuildInstalledPackageList(),
 		InstalledInventory: packageManager.BuildInstalledInventory(),
 		RebootRequired:     true,
+		Capabilities:       []string{rebootCapability},
 	}
 
 	a.On("CheckIn", agentData).Return(errors.New("foo"))
