@@ -52,6 +52,35 @@ jobs:
             sysward_darwin_arm64
             macos-arm64.release
 
+  # Builds the .deb and .rpm packages and the apt and yum repositories, and
+  # keeps them as a build artifact. Nothing here is published and the deploy
+  # job does not depend on it, so this job cannot hold back or change an agent
+  # release. The signing key is given on master only; other branches build
+  # unsigned packages.
+  packages:
+    runs-on: self-hosted
+    steps:
+      - uses: actions/checkout@v4
+      - name: Set up Go
+        uses: actions/setup-go@v5
+        with:
+          go-version: 1.22
+      - name: Test the packaging tools
+        run: make packages_test
+      - name: Build packages and repositories
+        env:
+          PACKAGE_SIGNING_KEY: ${{ github.ref == 'refs/heads/master' && secrets.PACKAGE_SIGNING_KEY || '' }}
+          PACKAGE_SIGNING_PASSPHRASE: ${{ github.ref == 'refs/heads/master' && secrets.PACKAGE_SIGNING_PASSPHRASE || '' }}
+        run: make packages
+      - name: Keep the packages
+        uses: actions/upload-artifact@v4
+        with:
+          name: sysward-packages
+          if-no-files-found: error
+          path: |
+            dist/packages
+            dist/repo
+
   deploy:
     needs: test
     runs-on: self-hosted
