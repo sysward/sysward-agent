@@ -188,3 +188,54 @@ func TestGoSignsAppleSiliconBuildsAndNotIntelBuilds(t *testing.T) {
 		require.Equal(t, signed, macSignatureRequired(goarch), "the check asked of darwin/%s", goarch)
 	}
 }
+
+// buildVersionProbe builds, for this machine's own architecture, a program that
+// answers -version the way a real agent does.
+func buildVersionProbe(t *testing.T, version int64) string {
+	t.Helper()
+	dir := t.TempDir()
+	source := filepath.Join(dir, "main.go")
+	program := fmt.Sprintf("package main\n\nimport \"fmt\"\n\nfunc main() { fmt.Println(\"SysWard Agent v%d\") }\n", version)
+	require.NoError(t, os.WriteFile(source, []byte(program), 0600))
+	binary := filepath.Join(dir, "probe")
+	build := exec.Command("go", "build", "-o", binary, source)
+	build.Env = append(os.Environ(), "GOOS=darwin", "GOARCH="+runtime.GOARCH, "CGO_ENABLED=0")
+	out, err := build.CombinedOutput()
+	require.NoError(t, err, string(out))
+	return binary
+}
+
+// verifyMacOSAgent is what the updater and installer run on a downloaded agent.
+// Every other test injects its own verify, so this is the one that pins the real
+// thing: the version is checked, and on Apple Silicon a binary without a valid
+// code signature is refused (the kernel would not run it for the customer).
+func TestVerifyMacOSAgentChecksVersionAndSignature(t *testing.T) {
+	if runtime.GOOS != "darwin" {
+		t.Skip("needs codesign")
+	}
+	if testing.Short() {
+		t.Skip("builds a binary")
+	}
+	binary := buildVersionProbe(t, 42)
+	ctx := context.Background()
+
+	require.NoError(t, verifyMacOSAgent(ctx, binary, 42), "the right version is accepted")
+	err := verifyMacOSAgent(ctx, binary, 43)
+	require.Error(t, err)
+	require.Contains(t, err.Error(), "wrong version", "a different version is refused")
+
+	if runtime.GOARCH != "arm64" {
+		return
+	}
+	unsigned := filepath.Join(t.TempDir(), "unsigned")
+	data, err := os.ReadFile(binary)
+	require.NoError(t, err)
+	require.NoError(t, os.WriteFile(unsigned, data, 0700))
+	out, err := exec.Command("/usr/bin/codesign", "--remove-signature", unsigned).CombinedOutput()
+	require.NoError(t, err, string(out))
+	require.Error(t, exec.Command("/usr/bin/codesign", "--verify", "--strict", unsigned).Run(), "the copy really is unsigned")
+
+	err = verifyMacOSAgent(ctx, unsigned, 42)
+	require.Error(t, err)
+	require.Contains(t, err.Error(), "code signature", "refused by the signature check, not by running it")
+}

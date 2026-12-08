@@ -17,7 +17,7 @@ Keep BSD base systems updated with the operating system's own tooling. The agent
 
 ## macOS and Homebrew
 
-Choose **macOS (Apple Silicon or Intel)** on the dashboard’s **Install agent** page and run its command in Terminal. The installer registers a `launchd` system service that checks in every five minutes. The agent checks SysWard’s HTTPS release manifest, verifies the checksum and code signature, and replaces its binary when a newer release is available. Run the same installer as root with `--uninstall` to stop the service, unregister the agent and remove its local files.
+Choose **macOS (Apple Silicon or Intel)** on the dashboard’s **Install agent** page and run its command in Terminal. The installer registers a `launchd` system service that checks in every five minutes. The agent checks SysWard’s HTTPS release manifest, verifies the checksum (and, on Apple Silicon, the code signature; Intel builds carry none), and replaces its binary when a newer release is available. Run the same installer as root with `--uninstall` to stop the service, unregister the agent and remove its local files.
 
 The agent reports the macOS build, Apple Installer receipts, Apple Software Update offers, and Homebrew formulae and casks. Use **Pending** to upgrade an eligible Homebrew package, request local approval for an Apple system update, or schedule it through a configured MDM integration.
 
