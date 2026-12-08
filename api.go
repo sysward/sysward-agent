@@ -2,9 +2,11 @@ package main
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io/ioutil"
 	"net/http"
+	"net/url"
 	"os"
 	"strings"
 
@@ -64,7 +66,11 @@ func (r SyswardApi) GetJobs() string {
 	jreq, err := client.Get(job_url)
 
 	if err != nil || jreq.StatusCode != 200 {
-		logging.LogMsg(fmt.Sprintf("Error requesting jobs: %s", err))
+		if err != nil {
+			logging.LogMsg("Error requesting jobs: " + withoutAddress(err))
+		} else {
+			logging.LogMsg(fmt.Sprintf("Error requesting jobs: status %d", jreq.StatusCode))
+		}
 		return ""
 	}
 
@@ -115,20 +121,31 @@ func (r SyswardApi) postJobResult(data interface{}) {
 	if err != nil {
 		panic(err)
 	}
-	url := config.fetchJobPostbackUrl()
-	req, err := http.NewRequest("POST", url, strings.NewReader(string(o)))
+	// The address carries the API key in its query string, and the errors of
+	// net/http quote the address: neither goes to the log.
+	req, err := http.NewRequest("POST", config.fetchJobPostbackUrl(), strings.NewReader(string(o)))
 	if err != nil {
-		logging.LogMsg(fmt.Sprintf("Error building the job report for %s: %s", url, err))
+		logging.LogMsg("Error building the job report: " + withoutAddress(err))
 		return
 	}
 	req.Header.Add("X-Sysward-Uid", getSystemUID())
 	resp, err := r.httpClient.Do(req)
 	if err != nil {
-		logging.LogMsg(fmt.Sprintf("Error posting the job report to %s: %s", url, err))
+		logging.LogMsg("Error posting the job report: " + withoutAddress(err))
 		return
 	}
 	resp.Body.Close()
 	if resp.StatusCode >= 300 {
-		logging.LogMsg(fmt.Sprintf("The job report to %s was answered with status %d", url, resp.StatusCode))
+		logging.LogMsg(fmt.Sprintf("The job report was answered with status %d", resp.StatusCode))
 	}
+}
+
+// withoutAddress is the cause of a request error without the address it was
+// for: *url.Error prints the whole address, query string included.
+func withoutAddress(err error) string {
+	var ue *url.Error
+	if errors.As(err, &ue) && ue.Err != nil {
+		return ue.Err.Error()
+	}
+	return "the request could not be made"
 }

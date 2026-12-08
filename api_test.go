@@ -1,6 +1,7 @@
 package main
 
 import (
+	"errors"
 	"github.com/stretchr/testify/require"
 	"io"
 	"io/ioutil"
@@ -147,6 +148,18 @@ func TestAJobReportThatCannotBeDeliveredDoesNotStopTheRun(t *testing.T) {
 		real.JobFailure(Job{JobId: 2}, "failed")
 		real.JobSkipped(Job{JobId: 3}, rebootNotNeeded)
 	})
+}
+
+// The report's address carries the API key, and a request error quotes the
+// address. What is logged is the cause alone.
+func TestARequestErrorIsLoggedWithoutItsAddress(t *testing.T) {
+	_, err := http.Get("http://127.0.0.1:1/api/v1/postback?api_key=SECRET-KEY")
+	require.Error(t, err)
+	require.Contains(t, err.Error(), "SECRET-KEY", "net/http does quote the address")
+	require.NotContains(t, withoutAddress(err), "SECRET-KEY")
+	require.NotContains(t, withoutAddress(err), "api_key")
+	require.NotEmpty(t, withoutAddress(err))
+	require.Equal(t, "the request could not be made", withoutAddress(errors.New("http://x/?api_key=SECRET-KEY failed")))
 }
 
 func TestApiJobSkipped(t *testing.T) {
