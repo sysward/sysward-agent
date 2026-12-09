@@ -98,6 +98,9 @@ jobs:
         uses: actions/setup-go@v5
         with:
           go-version: 1.22
+          # No cache: one written by a build on the self-hosted runner would be
+          # code this job runs with the key at hand.
+          cache: false
       # Until the owner has made the environment and put the key in it, there
       # is nothing to sign with: the job says so and ends, and master stays green.
       - name: Build signed packages and repositories

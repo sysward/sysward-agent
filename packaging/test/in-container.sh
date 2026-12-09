@@ -124,6 +124,23 @@ chmod 0755 "$dir"
 chmod 0777 /opt/sysward
 refused "an agent under a directory anyone could write"
 chmod 0755 /opt/sysward
+optmode=$(stat -c %a /opt)
+chmod 0777 /opt
+refused "an agent under an /opt anyone could write"
+chmod "$optmode" /opt
+# Making a suspect agent root's does not make it trusted: the way back that the
+# script prints is to remove it.
+trap_agent 0775
+rm -f "$marker"
+if command -v dpkg >/dev/null 2>&1; then
+    script=/var/lib/dpkg/info/sysward-agent.postinst
+else
+    script=/tmp/sysward-postin
+    rpm -q --qf '%{POSTIN}' sysward-agent > "$script"
+fi
+out=$(sh "$script" configure 2>&1 || true)
+[ ! -e "$marker" ] || die "the package's script ran an agent that its group could write"
+echo "$out" | grep -qF "remove it (rm $dir/sysward)" || die "the refusal does not say to remove the agent: $out"
 # setup refuses the same before it writes the key or runs the agent.
 trap_agent 0775
 if API_KEY=abc sysward-agent-setup --url 'https://sysward.example.com' >/dev/null 2>&1; then die "setup ran an agent that its group could write"; fi

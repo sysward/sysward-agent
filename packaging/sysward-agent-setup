@@ -125,13 +125,27 @@ fi
 
 # The key is written here and the agent is run from here as root: not when
 # anyone but root could have put the agent there or can replace it.
-for path in /opt/sysward "$dir" "$dir/sysward"; do
+# /opt comes first: whoever can write there can swap /opt/sysward for another
+# directory after it was checked.
+if [ -z "$(find /opt/ -maxdepth 0 -user root ! -perm /022 2>/dev/null)" ]; then
+    echo "/opt is missing, is not owned by root, or can be written by its group or by others." >&2
+    echo "The agent runs as root from /opt/sysward. Make /opt owned by root and writable by root only (chown root, chmod go-w), then run this again." >&2
+    exit 1
+fi
+for path in /opt/sysward "$dir"; do
     if [ -L "$path" ] || [ -z "$(find "$path" -maxdepth 0 -user root ! -perm /022 2>/dev/null)" ]; then
         echo "$path is missing, is a symbolic link, is not owned by root, or can be written by its group or by others." >&2
-        echo "The agent runs as root from there. Make it owned by root and writable by root only (chown root, chmod go-w), then run this again." >&2
+        echo "The agent runs as root from there, and whoever could write there could also have changed it. Remove $dir/sysward, make $path a directory owned by root and writable by root only (chown root, chmod go-w), reinstall the sysward-agent package, then run this again." >&2
         exit 1
     fi
 done
+# An agent that others could have written is not made safe by changing its
+# owner: what it holds stays what they wrote.
+if [ -L "$dir/sysward" ] || [ -z "$(find "$dir/sysward" -maxdepth 0 -user root ! -perm /022 2>/dev/null)" ]; then
+    echo "$dir/sysward is missing, is a symbolic link, is not owned by root, or can be written by its group or by others." >&2
+    echo "It was not run. Do not change its owner or its permissions: remove it, reinstall the sysward-agent package, then run this again." >&2
+    exit 1
+fi
 
 cd "$dir"
 tmp=$(mktemp "$dir/.config.XXXXXXXX")

@@ -38,6 +38,9 @@
         mode: "0700"
         ca_path: "{{ (sysward_agent_tmp.path ~ '/ca.pem') if sysward_agent_ca_file | length > 0 else omit }}"
         follow_redirects: none
+        # Plain http is accepted only for this same host, and a request to
+        # this host never goes through a proxy.
+        use_proxy: "{{ not (sysward_agent_url is match('^http://')) }}"
         status_code: 200
 
     # The key is read from a file only root can read, so it is not in the

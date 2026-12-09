@@ -30,10 +30,16 @@ if [ -f /etc/crontab ] && grep -qxF "$cron_line" /etc/crontab; then
 fi
 
 # Files are removed only from the directory the package uses. If that path, or
-# the one above it, has been made a symbolic link, it points somewhere this
-# package never wrote: nothing there is touched.
-if [ -L /opt/sysward ] || [ -L "$dir" ]; then
-    echo "sysward-agent: $dir is reached through a symbolic link. Its files were left as they are." >&2
+# one above it, has been made a symbolic link, or can be changed by anyone but
+# root (who could then point it elsewhere between this check and the removal),
+# it may lead somewhere this package never wrote: nothing there is touched.
+only_root() {
+    [ ! -L "$1" ] && [ -n "$(find "$1" -maxdepth 0 -user root ! -perm /022 2>/dev/null)" ]
+}
+if [ -z "$(find /opt/ -maxdepth 0 -user root ! -perm /022 2>/dev/null)" ] || ! only_root /opt/sysward || ! only_root "$dir"; then
+    if [ -e "$dir" ] || [ -L "$dir" ] || [ -L /opt/sysward ]; then
+        echo "sysward-agent: $dir is reached through a symbolic link, or through a directory that others than root can change. Its files were left as they are." >&2
+    fi
     exit 0
 fi
 

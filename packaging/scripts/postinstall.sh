@@ -23,13 +23,29 @@ trusted() {
 # from cron. If anyone but root could have put it there, or can replace it,
 # this script neither runs it nor writes beside it: it stops and says what to
 # put right. Paths that do not exist yet are made by root below.
-for path in /opt/sysward "$dir" "$target"; do
+# /opt comes first: whoever can write there can swap /opt/sysward for another
+# directory after it was checked. /opt may itself be a link that root made
+# (the trailing slash looks at where it leads).
+again="then run the package's configuration again (dpkg --configure sysward-agent, or reinstall the rpm)"
+if [ -e /opt ] && [ -z "$(find /opt/ -maxdepth 0 -user root ! -perm /022 2>/dev/null)" ]; then
+    echo "sysward-agent: /opt is not owned by root, or can be written by its group or by others." >&2
+    echo "sysward-agent: the agent runs as root from /opt/sysward, so nothing was installed. Make /opt owned by root and writable by root only (chown root, chmod go-w), $again." >&2
+    exit 1
+fi
+for path in /opt/sysward "$dir"; do
     if { [ -e "$path" ] || [ -L "$path" ]; } && ! trusted "$path"; then
         echo "sysward-agent: $path is a symbolic link, is not owned by root, or can be written by its group or by others." >&2
-        echo "sysward-agent: the agent runs as root from there, so nothing was installed to it. Make /opt/sysward, $dir and $target owned by root and writable by root only (chown root, chmod go-w), then run the package's configuration again (dpkg --configure sysward-agent, or reinstall the rpm)." >&2
+        echo "sysward-agent: the agent runs as root from there, so nothing was installed to it. Whoever could write there could also have changed the agent: remove $target, make $path a directory owned by root and writable by root only (chown root, chmod go-w), $again. The package then installs its own agent." >&2
         exit 1
     fi
 done
+# An agent that others could have written is not made safe by changing its
+# owner: what it holds stays what they wrote. It has to go.
+if { [ -e "$target" ] || [ -L "$target" ]; } && ! trusted "$target"; then
+    echo "sysward-agent: $target is a symbolic link, is not owned by root, or can be written by its group or by others." >&2
+    echo "sysward-agent: it was neither run nor replaced. Do not change its owner or its permissions: remove it (rm $target), $again. The package then installs its own agent." >&2
+    exit 1
+fi
 
 version_of() {
     "$1" -version 2>/dev/null | sed -n 's/^SysWard Agent v\([0-9][0-9]*\)$/\1/p' | head -n 1
