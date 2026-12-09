@@ -98,6 +98,16 @@ for n in $names; do
     docker exec "$n" sh -c 'test -x /opt/sysward/bin/sysward && test -s /opt/sysward/bin/config.json && [ "$(stat -c %a /opt/sysward/bin/config.json)" = 600 ] && grep -c "cd /opt/sysward/bin && ./sysward" /etc/crontab | grep -qx 1' \
         || { echo "FAILED: $n is not set up as it should be" >&2; exit 1; }
 done
+# What apt or rpm trusts is the one key with the expected fingerprint, whatever
+# else the repository's key file held.
+if [ "$method" = package ]; then
+    for n in $names; do
+        got=$(docker exec "$n" sh -c 'f=/etc/apt/keyrings/sysward-agent.gpg; [ -f "$f" ] || f=/etc/pki/rpm-gpg/RPM-GPG-KEY-sysward-agent
+            d=$(mktemp -d); GNUPGHOME=$d gpg --batch --with-colons --show-keys --fingerprint "$f"; rm -rf "$d"' \
+            | awk -F: '$1 == "pub" || $1 == "sec" { printf "%s ", $1; p = 1; next } $1 == "fpr" && p { printf "%s ", $10; p = 0 }')
+        [ "$got" = "pub $fingerprint " ] || { echo "FAILED: $n trusts \"$got\", not only the expected key" >&2; exit 1; }
+    done
+fi
 # The key is looked for with a file of patterns, not as an argument.
 chmod 600 "$keycopy"
 printf '%s\n' "$key" > "$keycopy"

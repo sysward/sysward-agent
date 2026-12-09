@@ -1,33 +1,63 @@
 ---
-# Checks that the key file in sysward_agent_key_file is the one key whose
-# fingerprint was given in sysward_agent_repo_key_fingerprint. Run this on a
-# key fetched from the repository before it is trusted.
-- name: Read the fingerprint of the downloaded key
+# Takes the one key whose fingerprint was given in
+# sysward_agent_repo_key_fingerprint out of the downloaded file
+# (sysward_agent_key_file) and writes it, alone, to
+# {{ sysward_agent_key_dir }}/key.clean. That copy is what gets installed, not
+# the downloaded file: whatever else the file held (a second key, a secret
+# key, anything gpg reads differently from apt or rpm) is left behind.
+# sysward_agent_key_dir is a private directory, used as gpg's home.
+- name: Read the downloaded key into a private keyring
   ansible.builtin.command:
-    argv: [gpg, --batch, --no-tty, --with-colons, --show-keys, --fingerprint, "{{ sysward_agent_key_file }}"]
+    argv: [gpg, --batch, --no-tty, --quiet, --import, "{{ sysward_agent_key_file }}"]
+  environment:
+    GNUPGHOME: "{{ sysward_agent_key_dir }}"
+  changed_when: false
+  failed_when: false
+
+- name: Write out the key with the expected fingerprint
+  ansible.builtin.command:
+    argv: >-
+      {{ ['gpg', '--batch', '--no-tty', '--yes', '--export-options', 'export-minimal',
+          '--output', sysward_agent_key_dir ~ '/key.clean']
+         + (['--armor'] if sysward_agent_key_armored | bool else [])
+         + ['--export', sysward_agent_repo_key_fingerprint | replace(' ', '') | upper] }}
+  environment:
+    GNUPGHOME: "{{ sysward_agent_key_dir }}"
+  changed_when: false
+  failed_when: false
+
+- name: Read what was written out
+  ansible.builtin.command:
+    argv: [gpg, --batch, --no-tty, --with-colons, --show-keys, --fingerprint, "{{ sysward_agent_key_dir }}/key.clean"]
   environment:
     GNUPGHOME: "{{ sysward_agent_key_dir }}"
   register: sysward_agent_key_info
   changed_when: false
+  failed_when: false
 
-- name: Compare it with the expected fingerprint
+- name: Check that it is that key and nothing else
   ansible.builtin.assert:
     that:
-      - sysward_agent_key_fingerprints == [sysward_agent_repo_key_fingerprint | replace(' ', '') | upper]
+      - sysward_agent_key_summary | trim == 'pub ' ~ (sysward_agent_repo_key_fingerprint | replace(' ', '') | upper)
     fail_msg: >-
       The repository key does not have the fingerprint in
       sysward_agent_repo_key_fingerprint. It was not installed. Do not use this
       repository until you know why.
     quiet: true
   vars:
-    # The fingerprint line after each "pub" line is that key's primary
-    # fingerprint. Subkeys ("sub") are skipped.
-    sysward_agent_key_fingerprints: >-
+    # Every primary key in the copy ("pub", or "sec" for a secret one), each
+    # with the fingerprint line that follows it. Exactly one public key with
+    # the expected fingerprint reads "pub <fingerprint>". Subkeys are not
+    # primary keys and are skipped, so a key that carries the expected one as
+    # a subkey does not pass.
+    sysward_agent_key_summary: >-
       {%- set ns = namespace(next=false, found=[]) -%}
-      {%- for line in sysward_agent_key_info.stdout_lines -%}
-      {%- if line.startswith('pub:') -%}{%- set ns.next = true -%}
-      {%- elif line.startswith('fpr:') and ns.next -%}
-      {%- set ns.found = ns.found + [line.split(':')[9] | upper] -%}{%- set ns.next = false -%}
+      {%- for line in sysward_agent_key_info.stdout_lines | default([]) -%}
+      {%- set fields = line.split(':') -%}
+      {%- if fields[0] in ['pub', 'sec'] -%}
+      {%- set ns.found = ns.found + [fields[0]] -%}{%- set ns.next = true -%}
+      {%- elif fields[0] == 'fpr' and ns.next -%}
+      {%- set ns.found = ns.found + [fields[9] | upper] -%}{%- set ns.next = false -%}
       {%- endif -%}
       {%- endfor -%}
-      {{ ns.found }}
+      {{ ns.found | join(' ') }}

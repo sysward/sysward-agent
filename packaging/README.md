@@ -66,9 +66,10 @@ repository owner has to:
 5. Optionally add required reviewers to the environment so that each signing
    run needs an approval.
 
-The job runs on the repository's self-hosted runner, which also runs branch
-builds. To keep the key away from code of other branches on that machine, give
-the signing job a runner group or label that only `master` workflows can use.
+The job runs on a GitHub-hosted runner (`ubuntu-latest`), a fresh machine for
+each run, and not on the repository's self-hosted runner: that one also runs
+the builds of every branch, and what a branch build leaves on it could read a
+key used there later.
 
 ## What the package does on a host
 
@@ -121,16 +122,19 @@ With `<repo>` the address `dist/repo` was copied to, and `<fingerprint>` the
 full fingerprint of the signing key. **Get the fingerprint from the SysWard
 documentation, not from the repository**: a key fetched
 from the same place as the packages proves nothing. The commands fetch the key
-into a private directory and install it only if its fingerprint matches.
+into a private directory, take the one key with that fingerprint out of what
+was fetched, and install that copy and nothing else from the file.
 
 ```
 # Debian, Ubuntu
 apt-get install -y gnupg ca-certificates
 tmp=$(mktemp -d)
-curl -fsSLo "$tmp/key.gpg" <repo>/sysward-agent-key.gpg
-fpr=$(GNUPGHOME=$tmp gpg --batch --with-colons --show-keys --fingerprint "$tmp/key.gpg" | awk -F: '/^pub:/ {p=1; next} /^fpr:/ && p {print $10; exit}')
-[ "$fpr" = "<fingerprint>" ] || { echo "Wrong repository key: $fpr" >&2; exit 1; }
-install -D -m 0644 "$tmp/key.gpg" /etc/apt/keyrings/sysward-agent.gpg
+curl -fsSLo "$tmp/key" <repo>/sysward-agent-key.gpg
+GNUPGHOME=$tmp gpg --batch --quiet --import "$tmp/key"
+GNUPGHOME=$tmp gpg --batch --export-options export-minimal --output "$tmp/clean" --export <fingerprint>
+got=$(GNUPGHOME=$tmp gpg --batch --with-colons --show-keys --fingerprint "$tmp/clean" | awk -F: '$1 == "pub" || $1 == "sec" { printf "%s ", $1; p = 1; next } $1 == "fpr" && p { printf "%s ", $10; p = 0 }')
+[ "$got" = "pub <fingerprint> " ] || { echo "Wrong repository key: $got" >&2; exit 1; }
+install -D -m 0644 "$tmp/clean" /etc/apt/keyrings/sysward-agent.gpg
 rm -rf "$tmp"
 echo "deb [signed-by=/etc/apt/keyrings/sysward-agent.gpg] <repo>/apt stable main" > /etc/apt/sources.list.d/sysward-agent.list
 apt-get update && apt-get install sysward-agent
@@ -140,10 +144,12 @@ apt-get update && apt-get install sysward-agent
 # RHEL, Rocky Linux, AlmaLinux
 dnf install -y gnupg2 ca-certificates
 tmp=$(mktemp -d)
-curl -fsSLo "$tmp/key.asc" <repo>/sysward-agent-key.asc
-fpr=$(GNUPGHOME=$tmp gpg --batch --with-colons --show-keys --fingerprint "$tmp/key.asc" | awk -F: '/^pub:/ {p=1; next} /^fpr:/ && p {print $10; exit}')
-[ "$fpr" = "<fingerprint>" ] || { echo "Wrong repository key: $fpr" >&2; exit 1; }
-install -D -m 0644 "$tmp/key.asc" /etc/pki/rpm-gpg/RPM-GPG-KEY-sysward-agent
+curl -fsSLo "$tmp/key" <repo>/sysward-agent-key.asc
+GNUPGHOME=$tmp gpg --batch --quiet --import "$tmp/key"
+GNUPGHOME=$tmp gpg --batch --armor --export-options export-minimal --output "$tmp/clean" --export <fingerprint>
+got=$(GNUPGHOME=$tmp gpg --batch --with-colons --show-keys --fingerprint "$tmp/clean" | awk -F: '$1 == "pub" || $1 == "sec" { printf "%s ", $1; p = 1; next } $1 == "fpr" && p { printf "%s ", $10; p = 0 }')
+[ "$got" = "pub <fingerprint> " ] || { echo "Wrong repository key: $got" >&2; exit 1; }
+install -D -m 0644 "$tmp/clean" /etc/pki/rpm-gpg/RPM-GPG-KEY-sysward-agent
 rm -rf "$tmp"
 ```
 

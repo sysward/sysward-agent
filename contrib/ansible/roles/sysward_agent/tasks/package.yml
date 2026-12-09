@@ -33,8 +33,9 @@
     update_cache: "{{ true if ansible_facts['os_family'] == 'Debian' else omit }}"
     cache_valid_time: "{{ 3600 if ansible_facts['os_family'] == 'Debian' else omit }}"
 
-# The key is fetched into a private directory, checked, and only then put
-# where apt or rpm will trust it.
+# The key is fetched into a private directory. The one key with the expected
+# fingerprint is taken out of what was fetched, and only that is put where apt
+# or rpm will trust it.
 - name: Fetch, check and install the repository key
   vars:
     sysward_agent_key_path: >-
@@ -63,6 +64,7 @@
       vars:
         sysward_agent_key_file: "{{ sysward_agent_key_tmp.path }}/key"
         sysward_agent_key_dir: "{{ sysward_agent_key_tmp.path }}"
+        sysward_agent_key_armored: "{{ ansible_facts['os_family'] != 'Debian' }}"
 
     - name: Make the key directory
       ansible.builtin.file:
@@ -70,9 +72,10 @@
         state: directory
         mode: "0755"
 
+    # The copy that was checked, which holds that one key and nothing else.
     - name: Install the checked repository key
       ansible.builtin.copy:
-        src: "{{ sysward_agent_key_tmp.path }}/key"
+        src: "{{ sysward_agent_key_tmp.path }}/key.clean"
         dest: "{{ sysward_agent_key_path }}"
         remote_src: true
         mode: "0644"

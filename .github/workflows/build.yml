@@ -83,9 +83,13 @@ jobs:
   # given only to a job that runs from a branch the environment allows, so
   # editing this file on another branch does not reach the key. The "if" below
   # only saves a run that GitHub would refuse anyway; it is not the protection.
+  #
+  # It runs on a GitHub-hosted runner, a fresh machine for each run. The
+  # self-hosted runner also runs the builds of every branch, and what one of
+  # those leaves behind on it could read a key used there later.
   sign-packages:
     needs: packages
-    runs-on: self-hosted
+    runs-on: ubuntu-latest
     if: github.ref == 'refs/heads/master'
     environment: package-signing
     steps:
