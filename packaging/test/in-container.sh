@@ -28,7 +28,10 @@ if command -v apt-get >/dev/null 2>&1; then
         echo "deb [trusted=yes] file:///repo/apt stable main" > /etc/apt/sources.list.d/sysward.list
     fi
     install() { apt-get update -q >/dev/null && apt-get install -y -q --no-install-recommends sysward-agent >/dev/null; }
-    reinstall() { apt-get install -y -q --reinstall sysward-agent >/dev/null; }
+    # A package whose script stopped is left unconfigured, and apt will not
+    # reinstall it in that state: it is configured first, which runs the
+    # script again.
+    reinstall() { dpkg --configure -a >/dev/null && apt-get install -y -q --reinstall sysward-agent >/dev/null; }
     remove() { apt-get remove -y -q sysward-agent >/dev/null; }
     installed() { dpkg -s sysward-agent 2>/dev/null | grep -q '^Status: install ok installed'; }
 else
@@ -73,6 +76,9 @@ sysward-agent-setup --help | grep -q 'api-key-file' || die "no help"
 if (unset API_KEY; sysward-agent-setup >/dev/null 2>&1); then die "setup ran without a key"; fi
 if API_KEY='bad key;' sysward-agent-setup >/dev/null 2>&1; then die "setup took a malformed key"; fi
 if API_KEY=abc sysward-agent-setup --url 'ftp://x' >/dev/null 2>&1; then die "setup took a bad address"; fi
+if API_KEY=abc sysward-agent-setup --url 'http://sysward.example.com' >/dev/null 2>&1; then die "setup took a remote http address"; fi
+if API_KEY=abc sysward-agent-setup --url 'http://127.0.0.1:80@evil.example.com' >/dev/null 2>&1; then die "setup took a loopback look-alike"; fi
+if API_KEY=abc sysward-agent-setup --url 'http://localhost.evil.example.com' >/dev/null 2>&1; then die "setup took a loopback look-alike"; fi
 if API_KEY=abc sysward-agent-setup --url 'https://x/"y' >/dev/null 2>&1; then die "setup took an address with a path"; fi
 if API_KEY=abc sysward-agent-setup --bogus >/dev/null 2>&1; then die "setup took an unknown option"; fi
 [ ! -e "$dir/config.json" ] || die "a refused setup wrote a configuration"
@@ -85,13 +91,58 @@ fake_agent 1
 reinstall
 same "$seed" "$dir/sysward" || die "an older agent was not replaced"
 
+step "an agent that others could have changed is neither run nor replaced"
+marker=/tmp/postinstall-ran-it
+# A stand-in that leaves a mark when it is run, and claims to be newer.
+trap_agent() {
+    printf '#!/bin/sh\ntouch %s\necho "SysWard Agent v99999999999999999999999"\n' "$marker" > "$dir/sysward"
+    chmod "$1" "$dir/sysward"
+}
+# refused WHAT: the package's script stops before it runs or writes anything.
+# rpm reports a failed script as a warning, so the state is what is checked.
+refused() {
+    rm -f "$marker"
+    reinstall 2>/dev/null || true
+    [ ! -e "$marker" ] || die "the package ran $1"
+    if [ ! -L "$dir/sysward" ] && same "$seed" "$dir/sysward"; then die "the package wrote its agent in place of $1"; fi
+}
+trap_agent 0775
+refused "an agent that its group could write"
+trap_agent 0757
+refused "an agent that anyone could write"
+rm -f "$dir/sysward"
+printf '#!/bin/sh\ntouch %s\n' "$marker" > /tmp/elsewhere
+chmod 0755 /tmp/elsewhere
+ln -s /tmp/elsewhere "$dir/sysward"
+refused "a symbolic link"
+[ -L "$dir/sysward" ] || die "the symbolic link was replaced"
+rm -f "$dir/sysward" /tmp/elsewhere
+trap_agent 0755
+chmod 0775 "$dir"
+refused "an agent in a directory its group could write"
+chmod 0755 "$dir"
+chmod 0777 /opt/sysward
+refused "an agent under a directory anyone could write"
+chmod 0755 /opt/sysward
+# setup refuses the same before it writes the key or runs the agent.
+trap_agent 0775
+if API_KEY=abc sysward-agent-setup --url 'https://sysward.example.com' >/dev/null 2>&1; then die "setup ran an agent that its group could write"; fi
+[ ! -e "$marker" ] || die "setup ran an agent that its group could write"
+[ ! -e "$dir/config.json" ] || die "setup wrote the key beside an agent that its group could write"
+# Put right, the package installs its agent again.
+rm -f "$dir/sysward" "$marker"
+reinstall
+same "$seed" "$dir/sysward" || die "the packaged agent was not put back once the directory was put right"
+
 if [ -n "${SYSWARD_TEST_URL:-}" ] && [ -n "${SYSWARD_TEST_API_KEY:-}" ]; then
     step "connect the host to $SYSWARD_TEST_URL"
     printf '%s\n' "$SYSWARD_TEST_API_KEY" > /root/sysward-key
     # shellcheck disable=SC2086 # zero or more options, split on purpose
     sysward-agent-setup --url "$SYSWARD_TEST_URL" --api-key-file /root/sysward-key ${SYSWARD_TEST_SETUP_ARGS:-}
     [ "$(stat -c %a "$dir/config.json")" = 600 ] || die "config.json is readable by others"
-    grep -q '"api_key":"'"$SYSWARD_TEST_API_KEY"'"' "$dir/config.json" || die "config.json does not hold the key"
+    printf '"api_key":"%s"\n' "$SYSWARD_TEST_API_KEY" > /root/expected-key
+    grep -qF -f /root/expected-key "$dir/config.json" || die "config.json does not hold the key"
+    rm -f /root/expected-key
     [ "$(grep -cxF "$cron_line" /etc/crontab)" = 1 ] || die "the agent did not add its line to /etc/crontab"
     after=$("$dir/sysward" -version)
     echo "   after the first run: $after (packaged: $version)"
@@ -101,7 +152,7 @@ if [ -n "${SYSWARD_TEST_URL:-}" ] && [ -n "${SYSWARD_TEST_API_KEY:-}" ]; then
         reinstall
         [ "$("$dir/sysward" -version)" = "$after" ] || die "reinstalling the package replaced the agent that had updated itself"
     else
-        grep -q '"skip_self_update":true' "$dir/config.json" || die "--no-self-update was not written"
+        grep -q '"skip_self_update":true' "$dir/config.json" || die "the package default must be no self-update"
         [ "$after" = "$version" ] || die "the agent updated itself although it was told not to"
     fi
     step "a second setup changes nothing"

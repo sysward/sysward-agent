@@ -25,6 +25,9 @@ type debPackage struct {
 	sha256  string
 }
 
+// aptTime is the date format of a Release file. The time is always UTC.
+const aptTime = "Mon, 02 Jan 2006 15:04:05 UTC"
+
 // A control file is small. Anything larger is not a package we made.
 const maxControl = 1 << 20
 
@@ -117,7 +120,7 @@ func plainName(s string) bool {
 	return true
 }
 
-func buildApt(paths []string, out string, s *signer, now time.Time) error {
+func buildApt(paths []string, out string, s *signer, now time.Time, validFor time.Duration) error {
 	byArch := map[string][]debPackage{}
 	var forAll []debPackage
 	for _, path := range paths {
@@ -174,8 +177,10 @@ func buildApt(paths []string, out string, s *signer, now time.Time) error {
 		fmt.Fprintf(&sums, " %s %d %s\n", sum(index.Bytes()), index.Len(), rel)
 		fmt.Fprintf(&sums, " %s %d %s\n", sum(packed), len(packed), rel+".gz")
 	}
-	release := fmt.Sprintf("Origin: SysWard\nLabel: SysWard\nSuite: %s\nCodename: %s\nDate: %s\nArchitectures: %s\nComponents: %s\nDescription: SysWard agent packages\nSHA256:\n%s",
-		aptSuite, aptSuite, now.Format("Mon, 02 Jan 2006 15:04:05")+" UTC", strings.Join(archs, " "), aptComponent, sums.String())
+	// Valid-Until is inside the signed Release file. Past it, apt refuses the
+	// repository, so a mirror cannot keep serving an old snapshot forever.
+	release := fmt.Sprintf("Origin: SysWard\nLabel: SysWard\nSuite: %s\nCodename: %s\nDate: %s\nValid-Until: %s\nArchitectures: %s\nComponents: %s\nDescription: SysWard agent packages\nSHA256:\n%s",
+		aptSuite, aptSuite, now.Format(aptTime), now.Add(validFor).Format(aptTime), strings.Join(archs, " "), aptComponent, sums.String())
 	if err := writeFile(filepath.Join(dist, "Release"), []byte(release)); err != nil {
 		return err
 	}

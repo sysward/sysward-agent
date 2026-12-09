@@ -13,6 +13,24 @@ seed=/usr/lib/sysward-agent/sysward
 dir=/opt/sysward/bin
 target=$dir/sysward
 
+# trusted PATH: not a symlink, owned by root and not writable by its group or
+# by others.
+trusted() {
+    [ ! -L "$1" ] && [ -n "$(find "$1" -maxdepth 0 -user root ! -perm /022 2>/dev/null)" ]
+}
+
+# The agent in /opt/sysward/bin is run as root, here and every five minutes
+# from cron. If anyone but root could have put it there, or can replace it,
+# this script neither runs it nor writes beside it: it stops and says what to
+# put right. Paths that do not exist yet are made by root below.
+for path in /opt/sysward "$dir" "$target"; do
+    if { [ -e "$path" ] || [ -L "$path" ]; } && ! trusted "$path"; then
+        echo "sysward-agent: $path is a symbolic link, is not owned by root, or can be written by its group or by others." >&2
+        echo "sysward-agent: the agent runs as root from there, so nothing was installed to it. Make /opt/sysward, $dir and $target owned by root and writable by root only (chown root, chmod go-w), then run the package's configuration again (dpkg --configure sysward-agent, or reinstall the rpm)." >&2
+        exit 1
+    fi
+done
+
 version_of() {
     "$1" -version 2>/dev/null | sed -n 's/^SysWard Agent v\([0-9][0-9]*\)$/\1/p' | head -n 1
 }
@@ -41,7 +59,7 @@ else
 fi
 
 if [ "$put" = true ]; then
-    mkdir -p "$dir"
+    (umask 022 && mkdir -p "$dir")
     tmp=$(mktemp "$dir/.sysward-package.XXXXXXXX")
     trap 'rm -f "$tmp"' EXIT
     cat "$seed" > "$tmp"

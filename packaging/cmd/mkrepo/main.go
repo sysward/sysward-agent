@@ -2,13 +2,17 @@
 // a directory of .deb and .rpm packages. The output can be served by any web
 // server or object store: nothing runs on the server.
 //
-//	mkrepo -in dist/packages -out dist/repo [-key-file private-key.asc]
+//	mkrepo -in dist/packages -out dist/repo [-key-file private-key.asc] [-valid-days 14]
 //
 // With a key the repository metadata is signed (apt: InRelease and
 // Release.gpg; yum: repomd.xml.asc) and the public key is written beside the
 // repositories. Without one the repositories are unsigned, which is only good
 // for testing. The passphrase of the key, if it has one, is read from the
 // PACKAGE_SIGNING_PASSPHRASE environment variable.
+//
+// The apt Release file carries a Valid-Until date, -valid-days after it was
+// made. Apt refuses the repository after that, so it must be regenerated and
+// published more often than that.
 package main
 
 import (
@@ -23,8 +27,9 @@ func main() {
 	in := flag.String("in", "", "directory that holds the .deb and .rpm packages")
 	out := flag.String("out", "", "directory to write the repositories to (apt/ and yum/ inside it are replaced)")
 	keyFile := flag.String("key-file", "", "armored OpenPGP private key to sign the metadata with; unsigned without")
+	validDays := flag.Int("valid-days", 14, "days the apt Release file stays valid (Valid-Until); regenerate the repository more often than this")
 	flag.Parse()
-	if *in == "" || *out == "" || flag.NArg() != 0 {
+	if *in == "" || *out == "" || flag.NArg() != 0 || *validDays < 1 || *validDays > 3650 {
 		flag.Usage()
 		os.Exit(2)
 	}
@@ -44,7 +49,7 @@ func main() {
 			fail(err)
 		}
 	}
-	res, err := build(*in, *out, signer, now)
+	res, err := build(*in, *out, signer, now, time.Duration(*validDays)*24*time.Hour)
 	if err != nil {
 		fail(err)
 	}

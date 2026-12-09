@@ -29,6 +29,14 @@ if [ -f /etc/crontab ] && grep -qxF "$cron_line" /etc/crontab; then
     trap - EXIT
 fi
 
+# Files are removed only from the directory the package uses. If that path, or
+# the one above it, has been made a symbolic link, it points somewhere this
+# package never wrote: nothing there is touched.
+if [ -L /opt/sysward ] || [ -L "$dir" ]; then
+    echo "sysward-agent: $dir is reached through a symbolic link. Its files were left as they are." >&2
+    exit 0
+fi
+
 rm -f "$dir/sysward"
 
 if [ "${1:-}" = purge ]; then

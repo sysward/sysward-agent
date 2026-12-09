@@ -52,11 +52,10 @@ jobs:
             sysward_darwin_arm64
             macos-arm64.release
 
-  # Builds the .deb and .rpm packages and the apt and yum repositories, and
-  # keeps them as a build artifact. Nothing here is published and the deploy
-  # job does not depend on it, so this job cannot hold back or change an agent
-  # release. The signing key is given on master only; other branches build
-  # unsigned packages.
+  # Builds the .deb and .rpm packages and the apt and yum repositories, unsigned,
+  # and keeps them as a build artifact. It runs on every push and has no access
+  # to the signing key. Nothing here is published and the deploy job does not
+  # depend on it, so this job cannot hold back or change an agent release.
   packages:
     runs-on: self-hosted
     steps:
@@ -68,14 +67,52 @@ jobs:
       - name: Test the packaging tools
         run: make packages_test
       - name: Build packages and repositories
-        env:
-          PACKAGE_SIGNING_KEY: ${{ github.ref == 'refs/heads/master' && secrets.PACKAGE_SIGNING_KEY || '' }}
-          PACKAGE_SIGNING_PASSPHRASE: ${{ github.ref == 'refs/heads/master' && secrets.PACKAGE_SIGNING_PASSPHRASE || '' }}
         run: make packages
       - name: Keep the packages
         uses: actions/upload-artifact@v4
         with:
           name: sysward-packages
+          if-no-files-found: error
+          path: |
+            dist/packages
+            dist/repo
+
+  # Builds the same packages signed. The key is a secret of the GitHub
+  # environment package-signing, which the repository owner restricts to the
+  # master branch (see packaging/README.md). A secret of that environment is
+  # given only to a job that runs from a branch the environment allows, so
+  # editing this file on another branch does not reach the key. The "if" below
+  # only saves a run that GitHub would refuse anyway; it is not the protection.
+  sign-packages:
+    needs: packages
+    runs-on: self-hosted
+    if: github.ref == 'refs/heads/master'
+    environment: package-signing
+    steps:
+      - uses: actions/checkout@v4
+      - name: Set up Go
+        uses: actions/setup-go@v5
+        with:
+          go-version: 1.22
+      # Until the owner has made the environment and put the key in it, there
+      # is nothing to sign with: the job says so and ends, and master stays green.
+      - name: Build signed packages and repositories
+        id: sign
+        env:
+          PACKAGE_SIGNING_KEY: ${{ secrets.PACKAGE_SIGNING_KEY }}
+          PACKAGE_SIGNING_PASSPHRASE: ${{ secrets.PACKAGE_SIGNING_PASSPHRASE }}
+        run: |
+          if [ -z "$PACKAGE_SIGNING_KEY" ]; then
+            echo "::notice::The package-signing environment has no PACKAGE_SIGNING_KEY. Nothing was signed."
+            exit 0
+          fi
+          make packages
+          echo "signed=true" >> "$GITHUB_OUTPUT"
+      - name: Keep the signed packages
+        if: steps.sign.outputs.signed == 'true'
+        uses: actions/upload-artifact@v4
+        with:
+          name: sysward-packages-signed
           if-no-files-found: error
           path: |
             dist/packages

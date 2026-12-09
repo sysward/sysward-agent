@@ -24,7 +24,7 @@ const (
 	keyBinary    = "sysward-agent-key.gpg"
 )
 
-func build(in, out string, s *signer, now time.Time) (result, error) {
+func build(in, out string, s *signer, now time.Time, validFor time.Duration) (result, error) {
 	var res result
 	entries, err := os.ReadDir(in)
 	if err != nil {
@@ -60,7 +60,7 @@ func build(in, out string, s *signer, now time.Time) (result, error) {
 		}
 	}
 	if len(debs) > 0 {
-		if err := buildApt(debs, filepath.Join(out, "apt"), s, now); err != nil {
+		if err := buildApt(debs, filepath.Join(out, "apt"), s, now, validFor); err != nil {
 			return res, fmt.Errorf("apt repository: %w", err)
 		}
 	}

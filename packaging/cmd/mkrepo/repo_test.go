@@ -24,6 +24,8 @@ import (
 
 var when = time.Date(2026, 12, 8, 12, 0, 0, 0, time.UTC)
 
+const validFor = 14 * 24 * time.Hour
+
 // makePackages builds a small deb and rpm for each architecture with the same
 // library the real packages are built with.
 func makePackages(t *testing.T, dir string) {
@@ -97,7 +99,7 @@ func TestUnsignedRepositories(t *testing.T) {
 	os.MkdirAll(filepath.Join(out, "apt", "stale"), 0o755)
 	os.WriteFile(filepath.Join(out, "kept.txt"), []byte("x"), 0o644)
 
-	res, err := build(in, out, nil, when)
+	res, err := build(in, out, nil, when, validFor)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -113,7 +115,7 @@ func TestUnsignedRepositories(t *testing.T) {
 
 	// apt: Release names every index with its real size and checksum.
 	release := string(read(t, out, "apt", "dists", "stable", "Release"))
-	for _, want := range []string{"Suite: stable\n", "Architectures: amd64 arm64\n", "Components: main\n", "Date: Tue, 08 Dec 2026 12:00:00 UTC\n", "SHA256:\n"} {
+	for _, want := range []string{"Suite: stable\n", "Architectures: amd64 arm64\n", "Components: main\n", "Date: Tue, 08 Dec 2026 12:00:00 UTC\n", "Valid-Until: Tue, 22 Dec 2026 12:00:00 UTC\n", "SHA256:\n"} {
 		if !strings.Contains(release, want) {
 			t.Errorf("Release lacks %q:\n%s", want, release)
 		}
@@ -276,7 +278,7 @@ func TestUnsignedRepositories(t *testing.T) {
 
 	// The same packages and time give the same bytes.
 	again := t.TempDir()
-	if _, err := build(in, again, nil, when); err != nil {
+	if _, err := build(in, again, nil, when, validFor); err != nil {
 		t.Fatal(err)
 	}
 	for _, name := range []string{"apt/dists/stable/Release", "yum/repodata/repomd.xml"} {
@@ -331,7 +333,7 @@ func TestSignedRepositories(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := build(in, out, s, when); err != nil {
+	if _, err := build(in, out, s, when, validFor); err != nil {
 		t.Fatal(err)
 	}
 	dist := filepath.Join(out, "apt", "dists", "stable")
@@ -349,6 +351,10 @@ func TestSignedRepositories(t *testing.T) {
 	}
 	if _, err := block.VerifySignature(ring, nil); err != nil {
 		t.Errorf("InRelease does not verify: %v", err)
+	}
+	// Valid-Until is part of what is signed.
+	if !bytes.Contains(block.Plaintext, []byte("\nValid-Until: Tue, 22 Dec 2026 12:00:00 UTC\n")) {
+		t.Error("the signed Release has no Valid-Until")
 	}
 	repomd := read(t, out, "yum", "repodata", "repomd.xml")
 	if _, err := openpgp.CheckArmoredDetachedSignature(ring, bytes.NewReader(repomd), bytes.NewReader(read(t, out, "yum", "repodata", "repomd.xml.asc")), nil); err != nil {
@@ -417,22 +423,33 @@ func TestSigningKeyProblemsAreSaidPlainly(t *testing.T) {
 }
 
 func TestBadInput(t *testing.T) {
-	if _, err := build(t.TempDir(), t.TempDir(), nil, when); err == nil || !strings.Contains(err.Error(), "no .deb or .rpm") {
+	if _, err := build(t.TempDir(), t.TempDir(), nil, when, validFor); err == nil || !strings.Contains(err.Error(), "no .deb or .rpm") {
 		t.Errorf("empty directory: %v", err)
 	}
 	in := t.TempDir()
 	os.WriteFile(filepath.Join(in, "broken.deb"), []byte("not an archive"), 0o644)
-	if _, err := build(in, t.TempDir(), nil, when); err == nil {
+	if _, err := build(in, t.TempDir(), nil, when, validFor); err == nil {
 		t.Error("a file that is not a deb was accepted")
 	}
 	in = t.TempDir()
 	os.WriteFile(filepath.Join(in, "broken.rpm"), []byte("not an rpm"), 0o644)
-	if _, err := build(in, t.TempDir(), nil, when); err == nil {
+	if _, err := build(in, t.TempDir(), nil, when, validFor); err == nil {
 		t.Error("a file that is not an rpm was accepted")
 	}
 	for name, want := range map[string]bool{"sysward-agent": true, "amd64": true, "a.b+c_d": true, "": false, "../x": false, "a/b": false, ".hidden": false, "a b": false} {
 		if plainName(name) != want {
 			t.Errorf("plainName(%q) = %v", name, !want)
 		}
+	}
+}
+
+func TestValidUntilFollowsThePeriod(t *testing.T) {
+	in, out := t.TempDir(), t.TempDir()
+	makePackages(t, in)
+	if _, err := build(in, out, nil, when, 3*24*time.Hour); err != nil {
+		t.Fatal(err)
+	}
+	if release := string(read(t, out, "apt", "dists", "stable", "Release")); !strings.Contains(release, "Valid-Until: Fri, 11 Dec 2026 12:00:00 UTC\n") {
+		t.Errorf("Release has the wrong Valid-Until:\n%s", release)
 	}
 }

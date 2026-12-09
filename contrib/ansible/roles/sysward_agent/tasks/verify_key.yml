@@ -1,0 +1,33 @@
+---
+# Checks that the key file in sysward_agent_key_file is the one key whose
+# fingerprint was given in sysward_agent_repo_key_fingerprint. Run this on a
+# key fetched from the repository before it is trusted.
+- name: Read the fingerprint of the downloaded key
+  ansible.builtin.command:
+    argv: [gpg, --batch, --no-tty, --with-colons, --show-keys, --fingerprint, "{{ sysward_agent_key_file }}"]
+  environment:
+    GNUPGHOME: "{{ sysward_agent_key_dir }}"
+  register: sysward_agent_key_info
+  changed_when: false
+
+- name: Compare it with the expected fingerprint
+  ansible.builtin.assert:
+    that:
+      - sysward_agent_key_fingerprints == [sysward_agent_repo_key_fingerprint | replace(' ', '') | upper]
+    fail_msg: >-
+      The repository key does not have the fingerprint in
+      sysward_agent_repo_key_fingerprint. It was not installed. Do not use this
+      repository until you know why.
+    quiet: true
+  vars:
+    # The fingerprint line after each "pub" line is that key's primary
+    # fingerprint. Subkeys ("sub") are skipped.
+    sysward_agent_key_fingerprints: >-
+      {%- set ns = namespace(next=false, found=[]) -%}
+      {%- for line in sysward_agent_key_info.stdout_lines -%}
+      {%- if line.startswith('pub:') -%}{%- set ns.next = true -%}
+      {%- elif line.startswith('fpr:') and ns.next -%}
+      {%- set ns.found = ns.found + [line.split(':')[9] | upper] -%}{%- set ns.next = false -%}
+      {%- endif -%}
+      {%- endfor -%}
+      {{ ns.found }}

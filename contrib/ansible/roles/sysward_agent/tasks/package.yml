@@ -11,28 +11,82 @@
       Debian, Ubuntu or Red Hat family host. Use the script method elsewhere.
     quiet: true
 
-- name: Set up the apt repository
-  when: ansible_facts['os_family'] == 'Debian'
-  block:
-    - name: Install what apt needs to fetch the repository
-      ansible.builtin.apt:
-        name: ca-certificates
-        state: present
-        update_cache: true
-        cache_valid_time: 3600
+- name: Check that the repository key fingerprint is given
+  ansible.builtin.assert:
+    that:
+      - sysward_agent_repo_key_fingerprint is string
+      - sysward_agent_repo_key_fingerprint | replace(' ', '') is match('^[A-Fa-f0-9]{40}$')
+    fail_msg: >-
+      The package method needs sysward_agent_repo_key_fingerprint: the full
+      fingerprint (40 hex digits) of the repository signing key, taken from
+      the SysWard documentation and not from the
+      repository. Without it the key cannot be told from one an attacker
+      put in the repository.
+    quiet: true
 
-    - name: Make the keyring directory
+# The certificates are for fetching over https, gpg for reading the key's
+# fingerprint.
+- name: Install what is needed to fetch and check the repository key
+  ansible.builtin.package:
+    name: "{{ ['ca-certificates', 'gnupg' if ansible_facts['os_family'] == 'Debian' else 'gnupg2'] }}"
+    state: present
+    update_cache: "{{ true if ansible_facts['os_family'] == 'Debian' else omit }}"
+    cache_valid_time: "{{ 3600 if ansible_facts['os_family'] == 'Debian' else omit }}"
+
+# The key is fetched into a private directory, checked, and only then put
+# where apt or rpm will trust it.
+- name: Fetch, check and install the repository key
+  vars:
+    sysward_agent_key_path: >-
+      {{ '/etc/apt/keyrings/sysward-agent.gpg' if ansible_facts['os_family'] == 'Debian'
+         else '/etc/pki/rpm-gpg/RPM-GPG-KEY-sysward-agent' }}
+    sysward_agent_key_source: >-
+      {{ sysward_agent_repo_apt_key_url if ansible_facts['os_family'] == 'Debian'
+         else sysward_agent_repo_key_url }}
+  block:
+    - name: Make a private directory for the key
+      ansible.builtin.tempfile:
+        state: directory
+        prefix: sysward-key.
+      register: sysward_agent_key_tmp
+      changed_when: false
+
+    - name: Fetch the repository key
+      ansible.builtin.get_url:
+        url: "{{ sysward_agent_key_source }}"
+        dest: "{{ sysward_agent_key_tmp.path }}/key"
+        mode: "0600"
+      changed_when: false
+
+    - name: Check the repository key
+      ansible.builtin.include_tasks: verify_key.yml
+      vars:
+        sysward_agent_key_file: "{{ sysward_agent_key_tmp.path }}/key"
+        sysward_agent_key_dir: "{{ sysward_agent_key_tmp.path }}"
+
+    - name: Make the key directory
       ansible.builtin.file:
-        path: /etc/apt/keyrings
+        path: "{{ sysward_agent_key_path | dirname }}"
         state: directory
         mode: "0755"
 
-    - name: Install the repository key
-      ansible.builtin.get_url:
-        url: "{{ sysward_agent_repo_apt_key_url }}"
-        dest: /etc/apt/keyrings/sysward-agent.gpg
+    - name: Install the checked repository key
+      ansible.builtin.copy:
+        src: "{{ sysward_agent_key_tmp.path }}/key"
+        dest: "{{ sysward_agent_key_path }}"
+        remote_src: true
         mode: "0644"
+  always:
+    - name: Remove the downloaded key
+      ansible.builtin.file:
+        path: "{{ sysward_agent_key_tmp.path }}"
+        state: absent
+      when: sysward_agent_key_tmp.path is defined
+      changed_when: false
 
+- name: Set up the apt repository
+  when: ansible_facts['os_family'] == 'Debian'
+  block:
     - name: Add the repository
       ansible.builtin.copy:
         dest: /etc/apt/sources.list.d/sysward-agent.list
@@ -51,7 +105,7 @@
   block:
     - name: Trust the repository key for packages
       ansible.builtin.rpm_key:
-        key: "{{ sysward_agent_repo_key_url }}"
+        key: /etc/pki/rpm-gpg/RPM-GPG-KEY-sysward-agent
         state: present
 
     - name: Add the repository
@@ -61,7 +115,7 @@
         baseurl: "{{ sysward_agent_repo_url | regex_replace('/$', '') }}/yum"
         gpgcheck: true
         repo_gpgcheck: true
-        gpgkey: "{{ sysward_agent_repo_key_url }}"
+        gpgkey: file:///etc/pki/rpm-gpg/RPM-GPG-KEY-sysward-agent
         enabled: true
 
     # The key that signs the repository's index is kept apart from the rpm
@@ -76,13 +130,39 @@
         name: sysward-agent
         state: "{{ sysward_agent_package_state }}"
 
+# The key goes to setup in a file only root can read: not in the environment
+# or the arguments of a task, which Ansible's transport can show.
 - name: Connect the host to SysWard
-  ansible.builtin.command:
-    argv: >-
-      {{ ['sysward-agent-setup', '--url', sysward_agent_url | regex_replace('/$', '')]
-         + (['--group', sysward_agent_group] if sysward_agent_group else [])
-         + ([] if sysward_agent_self_update | bool else ['--no-self-update']) }}
-    creates: /opt/sysward/bin/config.json
-  environment:
-    API_KEY: "{{ sysward_agent_api_key }}"
-  no_log: true
+  when: not sysward_agent_config.stat.exists
+  block:
+    - name: Make a private file for the agent key
+      ansible.builtin.tempfile:
+        state: file
+        prefix: sysward-key.
+      register: sysward_agent_key_file
+      changed_when: false
+
+    - name: Write the agent key
+      ansible.builtin.copy:
+        content: "{{ sysward_agent_api_key }}\n"
+        dest: "{{ sysward_agent_key_file.path }}"
+        mode: "0600"
+      no_log: true
+      changed_when: false
+
+    - name: Run the agent setup
+      ansible.builtin.command:
+        argv: >-
+          {{ ['sysward-agent-setup', '--url', sysward_agent_url | regex_replace('/$', ''),
+              '--api-key-file', sysward_agent_key_file.path]
+             + (['--group', sysward_agent_group] if sysward_agent_group else [])
+             + (['--self-update'] if sysward_agent_self_update | bool else []) }}
+        creates: /opt/sysward/bin/config.json
+      no_log: true
+  always:
+    - name: Remove the agent key file
+      ansible.builtin.file:
+        path: "{{ sysward_agent_key_file.path }}"
+        state: absent
+      when: sysward_agent_key_file.path is defined
+      changed_when: false

@@ -15,8 +15,10 @@ file, never from the command line, where other users of the host could see it.
   --api-key-file FILE   read the key from the first line of FILE
   --url URL             SysWard address (default https://sysward.com, or SYSWARD_URL)
   --group NAME          put the host in this group, creating it if needed
-  --no-self-update      the agent does not update itself: new versions then
-                        come only from the package manager
+  --self-update         let the agent replace itself with a newer release it
+                        downloads (off by default: new versions then come only
+                        from the package manager)
+  --no-self-update      the default, accepted for older scripts
   --force               write the configuration again on a host already set up
   -h, --help            show this help
 USAGE
@@ -26,7 +28,7 @@ dir=/opt/sysward/bin
 url=${SYSWARD_URL:-https://sysward.com}
 key_file=
 group=
-skip_self_update=false
+skip_self_update=true
 force=false
 
 need() {
@@ -44,6 +46,7 @@ while [ $# -gt 0 ]; do
         --url=*) url=${1#*=}; shift ;;
         --group) need "$@"; group=$2; shift 2 ;;
         --group=*) group=${1#*=}; shift ;;
+        --self-update) skip_self_update=false; shift ;;
         --no-self-update) skip_self_update=true; shift ;;
         --force) force=true; shift ;;
         -h|--help) usage; exit 0 ;;
@@ -83,9 +86,29 @@ url=${url%/}
 case $url in
     http://*) protocol=http ;;
     https://*) protocol=https ;;
-    *) echo "The SysWard address must start with http:// or https://." >&2; exit 1 ;;
+    *) echo "The SysWard address must start with https://." >&2; exit 1 ;;
 esac
 host=${url#*://}
+# The agent sends its key to this address and runs what it is told to, so the
+# address must be https. Plain http is for a SysWard on this same host.
+if [ "$protocol" = http ]; then
+    loopback=false
+    for name in 127.0.0.1 localhost '[::1]'; do
+        case $host in
+            "$name") loopback=true ;;
+            "$name":*)
+                case ${host#"$name":} in
+                    ''|*[!0-9]*) ;;
+                    *) loopback=true ;;
+                esac
+                ;;
+        esac
+    done
+    if [ "$loopback" = false ]; then
+        echo "The SysWard address must use https://. Plain http:// is only accepted for localhost, 127.0.0.1 and [::1]." >&2
+        exit 1
+    fi
+fi
 case $host in
     ''|*/*|*'"'*|*\\*|*[[:space:][:cntrl:]]*)
         echo "The SysWard address must be just the scheme and host, with an optional port." >&2
@@ -99,6 +122,16 @@ if [ "${#group}" -gt 100 ]; then
     echo "The group name is too long." >&2
     exit 1
 fi
+
+# The key is written here and the agent is run from here as root: not when
+# anyone but root could have put the agent there or can replace it.
+for path in /opt/sysward "$dir" "$dir/sysward"; do
+    if [ -L "$path" ] || [ -z "$(find "$path" -maxdepth 0 -user root ! -perm /022 2>/dev/null)" ]; then
+        echo "$path is missing, is a symbolic link, is not owned by root, or can be written by its group or by others." >&2
+        echo "The agent runs as root from there. Make it owned by root and writable by root only (chown root, chmod go-w), then run this again." >&2
+        exit 1
+    fi
+done
 
 cd "$dir"
 tmp=$(mktemp "$dir/.config.XXXXXXXX")
