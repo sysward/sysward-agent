@@ -7,8 +7,10 @@ import (
 	"os/exec"
 	"runtime"
 	"sort"
+	"strconv"
 	"strings"
 	"syscall"
+	"time"
 
 	"github.com/sysward/sysward-agent/logging"
 )
@@ -32,14 +34,25 @@ var errRebootUnsupported = errors.New("[job] restarting is not supported on this
 // host which does not need a restart.
 const rebootNotNeeded = "the host does not need a restart"
 
-// Cron starts the agent with a short PATH (/usr/bin:/bin where the crontab
-// sets none), and on most distributions shutdown and reboot live in sbin.
-var sbinDirs = []string{"/usr/sbin", "/sbin"}
+// rebootTooLate is what the agent reports for a restart job it was handed too
+// late: the restart would happen after the time the server gave for it.
+const rebootTooLate = "the maintenance window closes before the restart could happen"
+
+// rebootAfterFailedUpgrade is what the agent reports for a restart job that
+// came with an upgrade which then failed.
+const rebootAfterFailedUpgrade = "an upgrade in the same run failed"
+
+// The commands of a restart are run as root, so they are taken from the
+// system's own directories by their full path and never looked up through
+// PATH: a directory earlier in PATH that someone else can write to would
+// otherwise decide what runs. Cron starts the agent with a short PATH that
+// has no sbin on most systems, which is one more reason not to rely on it.
+var systemDirs = []string{"/usr/sbin", "/sbin", "/usr/bin", "/bin"}
 
 // Seams for the tests: nothing here restarts the machine a test runs on.
 var (
 	rebootGOOS   = runtime.GOOS
-	lookPath     = exec.LookPath
+	clockNow     = time.Now
 	needsRestart = func() bool { return rebootRequired() }
 	isExecutable = func(path string) bool {
 		info, err := os.Stat(path)
@@ -87,19 +100,21 @@ func scheduleReboot() error {
 	if !ok {
 		return errors.New("[job] scheduling the restart failed: no shutdown or reboot command on this host")
 	}
-	if err := startDetached("sh", "-c", fmt.Sprintf("sleep %d && %s", rebootDelayMinutes*60, reboot)); err != nil {
+	sh, okSh := findCommand("sh")
+	sleep, okSleep := findCommand("sleep")
+	if !okSh || !okSleep {
+		return errors.New("[job] scheduling the restart failed: no shutdown command, and no sh or sleep to wait with, on this host")
+	}
+	if err := startDetached(sh, "-c", fmt.Sprintf("%s %d && %s", sleep, rebootDelayMinutes*60, reboot)); err != nil {
 		return fmt.Errorf("[job] scheduling the restart failed: %v", err)
 	}
 	return nil
 }
 
-// findCommand is the command as PATH finds it, or its full path in one of the
-// sbin directories when PATH does not have them.
+// findCommand is the full path of the command in the first of the system's
+// directories that has it.
 func findCommand(name string) (string, bool) {
-	if _, err := lookPath(name); err == nil {
-		return name, true
-	}
-	for _, dir := range sbinDirs {
+	for _, dir := range systemDirs {
 		if path := dir + "/" + name; isExecutable(path) {
 			return path, true
 		}
@@ -114,10 +129,20 @@ func findCommand(name string) (string, bool) {
 // the agent asks for jobs before it checks in, so that report can be from
 // before the host's latest boot. Only the host knows at this moment: when it
 // does not need a restart, none is done and the job is reported as skipped.
-func runRebootJob(job Job) bool {
+//
+// received is when this run was given the job. The server says how long the
+// agent then has (restartLimit): a job that waited behind slow upgrades, or
+// reached the host late, is reported as skipped when the restart would
+// happen after that.
+func runRebootJob(job Job, received time.Time) bool {
 	if rebootSupported(rebootGOOS) && !needsRestart() {
 		logging.LogMsg("[job] restart requested by SysWard, and the host does not need one: skipped")
 		api.JobSkipped(job, rebootNotNeeded)
+		return false
+	}
+	if limit, ok := restartLimit(job); ok && clockNow().Add(rebootDelayMinutes*time.Minute).After(received.Add(limit)) {
+		logging.LogMsg("[job] restart requested by SysWard, and its maintenance window would be over first: skipped")
+		api.JobSkipped(job, rebootTooLate)
 		return false
 	}
 	logging.LogMsg(fmt.Sprintf("[job] restart requested by SysWard, in %d minute", rebootDelayMinutes))
@@ -129,6 +154,23 @@ func runRebootJob(job Job) bool {
 	logging.LogMsg(fmt.Sprintf("[job] Posting back for job: %d", job.JobId))
 	api.JobPostBack(job)
 	return true
+}
+
+// restartLimit is how long after the job was handed out the restart may
+// still happen: the server sends "within=<seconds>" as the job's value, the
+// time left in the maintenance window. It is relative to the answer and not a
+// time of day, so a host whose clock is wrong keeps to it all the same. A
+// server that sends no such value sets no limit.
+func restartLimit(job Job) (time.Duration, bool) {
+	const prefix = "within="
+	if !strings.HasPrefix(job.PackageName, prefix) {
+		return 0, false
+	}
+	seconds, err := strconv.Atoi(strings.TrimPrefix(job.PackageName, prefix))
+	if err != nil || seconds < 0 {
+		return 0, false
+	}
+	return time.Duration(seconds) * time.Second, true
 }
 
 // rebootLast puts a restart after every other job of the same batch, keeping

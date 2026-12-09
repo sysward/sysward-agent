@@ -3,6 +3,7 @@ package main
 import (
 	"encoding/json"
 	"fmt"
+	"strings"
 )
 
 type ConfigSettings struct {
@@ -50,8 +51,17 @@ func (c SyswardConfig) SetProtocol(protocol string) {
 	c.AgentConfig.Protocol = protocol
 }
 
+// fetchJobUrl is the address the agent asks for its jobs at. It says what
+// this binary can do beyond what every agent does (capabilities, a
+// comma-separated list), so that the server hands a job such as a restart
+// only to a binary that knows it: the check-in says the same, and an agent
+// asks for jobs before it checks in.
 func (c SyswardConfig) fetchJobUrl(uid string) string {
-	return fmt.Sprintf("%s://%s/api/v1/jobs?uid=%s&api_key=%s", c.AgentConfig.Protocol, c.AgentConfig.Host, uid, c.AgentConfig.ApiKey)
+	address := fmt.Sprintf("%s://%s/api/v1/jobs?uid=%s&api_key=%s", c.AgentConfig.Protocol, c.AgentConfig.Host, uid, c.AgentConfig.ApiKey)
+	if capabilities := agentCapabilities(); len(capabilities) > 0 {
+		address += "&capabilities=" + strings.Join(capabilities, ",")
+	}
+	return address
 }
 
 func (c SyswardConfig) unregisterAgentUrl() string {

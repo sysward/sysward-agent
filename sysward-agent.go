@@ -139,16 +139,18 @@ func PingApi() {
 
 	req, err := http.NewRequest("POST", config.agentPingUrl(), bytes.NewBufferString(data.Encode()))
 	if err != nil {
-		logging.LogMsg(fmt.Sprintf("[fatal ping]: %s", err))
+		logging.LogMsg(fmt.Sprintf("[fatal ping]: %s", withoutAddress(err)))
 		return
 	}
 	req.Header.Add("X-Sysward-Uid", getSystemUID())
 	req.Header.Add("Content-Type", "application/x-www-form-urlencoded")
 	req.Header.Add("Content-Length", strconv.Itoa(len(data.Encode())))
 
+	// The address carries the API key in its query string, and the errors of
+	// net/http quote the address: it does not go to the log.
 	_, err = client.Do(req)
 	if err != nil {
-		logging.LogMsg(fmt.Sprintf("[fatal ping]: %s", err))
+		logging.LogMsg(fmt.Sprintf("[fatal ping]: %s", withoutAddress(err)))
 	}
 	logging.LogMsg(fmt.Sprintf("finished pinging %s", time.Now()))
 }

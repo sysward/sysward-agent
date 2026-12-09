@@ -13,7 +13,9 @@ type Job struct {
 	PackageName string `json:"package_name"`
 }
 
-func (job *Job) run() {
+// run carries the job out and reports it. It returns false when the job
+// failed.
+func (job *Job) run() bool {
 	var err error
 
 	if job.JobType == "upgrade-package" {
@@ -25,8 +27,8 @@ func (job *Job) run() {
 		err = packageManager.UnholdPackage(job.PackageName)
 	} else if job.JobType == rebootJobType {
 		// A restart reports for itself: it can also be skipped.
-		runRebootJob(*job)
-		return
+		runRebootJob(*job, clockNow())
+		return true
 	} else {
 		err = errors.New(fmt.Sprintf("[job] Unknown job type: %s", job.JobType))
 	}
@@ -34,15 +36,17 @@ func (job *Job) run() {
 	if err != nil {
 		logging.LogMsg(err.Error())
 		api.JobFailure(*job, err.Error())
-
-	} else {
-		logging.LogMsg(fmt.Sprintf("[job] Posting back for job: %d", job.JobId))
-		api.JobPostBack(*job)
+		return false
 	}
+	logging.LogMsg(fmt.Sprintf("[job] Posting back for job: %d", job.JobId))
+	api.JobPostBack(*job)
+	return true
 }
 
 func runAllJobs(jobs []Job) {
+	received := clockNow()
 	rebootScheduled := false
+	upgradeFailed := false
 	for index, job := range rebootLast(jobs) {
 		if job.JobType == rebootJobType {
 			if rebootScheduled {
@@ -50,14 +54,24 @@ func runAllJobs(jobs []Job) {
 				api.JobPostBack(job)
 				continue
 			}
+			if upgradeFailed {
+				// A host is not restarted into whatever a failed upgrade
+				// left. The server does not send the two together; this is
+				// for one that does.
+				logging.LogMsg("[job] restart requested by SysWard, and an upgrade in this run failed: skipped")
+				api.JobSkipped(job, rebootAfterFailedUpgrade)
+				continue
+			}
 			logging.LogMsg(fmt.Sprintf("Running job %d", index))
 			// Only a restart that was in fact scheduled covers a later one.
-			rebootScheduled = runRebootJob(job)
+			rebootScheduled = runRebootJob(job, received)
 			PingApi()
 			continue
 		}
 		logging.LogMsg(fmt.Sprintf("Running job %d", index))
-		job.run()
+		if !job.run() && job.JobType == "upgrade-package" {
+			upgradeFailed = true
+		}
 		PingApi()
 	}
 }

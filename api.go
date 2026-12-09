@@ -40,16 +40,18 @@ func (r SyswardApi) CheckIn(agentData AgentData) error {
 		fmt.Println(string(formatted_output))
 	}
 	post_data := strings.NewReader(o)
+	// The address carries the API key in its query string, and the errors of
+	// net/http quote the address: neither the log nor the caller gets it.
 	req, err := http.NewRequest("POST", config.agentCheckinUrl(), post_data)
 	if err != nil {
-		logging.LogMsg(fmt.Sprintf("[fatal] %s", err))
-		return err
+		logging.LogMsg(fmt.Sprintf("[fatal] %s", withoutAddress(err)))
+		return errors.New("check-in failed: " + withoutAddress(err))
 	}
 	str, err := client.Do(req)
 
 	if err != nil {
-		logging.LogMsg(fmt.Sprintf("[fatal] %s", err))
-		return err
+		logging.LogMsg(fmt.Sprintf("[fatal] %s", withoutAddress(err)))
+		return errors.New("check-in failed: " + withoutAddress(err))
 	}
 	defer str.Body.Close()
 	if str.StatusCode < http.StatusOK || str.StatusCode >= http.StatusMultipleChoices {
