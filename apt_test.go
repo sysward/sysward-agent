@@ -149,6 +149,29 @@ func TestPackageUpdatesOnlyForAnInstalledPackage(t *testing.T) {
 			r.Mock.AssertNotCalled(t, "Run", "apt-get", mock.Anything)
 		})
 
+		Convey("An installed package is handed to apt-get whatever was last asked for it", func() {
+			for _, status := range []string{"hold ok installed\n", "deinstall ok installed\n", "unknown ok installed\n",
+				"deinstall ok config-files\ninstall ok installed\n"} {
+				r := new(MockRunner)
+				r.On("Run", "dpkg-query", []string{"-W", "-f=${Status}\n", "nginx"}).Return(status, nil)
+				r.On("Run", "apt-get", []string{"install", "-y", "-o", "Dpkg::Options::=--force-confdef",
+					"-o", "Dpkg::Options::=--force-confold", "nginx"}).Return("", nil)
+				runner = r
+				So(packageManager.UpdatePackage("nginx"), ShouldBeNil)
+				r.Mock.AssertExpectations(t)
+			}
+		})
+
+		Convey("A package that is unpacked or half installed is not handed to apt-get", func() {
+			for _, status := range []string{"install ok unpacked\n", "install ok half-installed\n", "install ok not-installed\n", "installed\n", ""} {
+				r := new(MockRunner)
+				r.On("Run", "dpkg-query", []string{"-W", "-f=${Status}\n", "nginx"}).Return(status, nil)
+				runner = r
+				So(packageManager.UpdatePackage("nginx"), ShouldNotBeNil)
+				r.Mock.AssertNotCalled(t, "Run", "apt-get", mock.Anything)
+			}
+		})
+
 		Convey("A package installed for two architectures, named with one, is upgraded", func() {
 			r := new(MockRunner)
 			r.On("Run", "dpkg-query", []string{"-W", "-f=${Status}\n", "libc6:i386"}).Return("install ok installed\n", nil)

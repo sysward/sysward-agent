@@ -37,8 +37,12 @@ func (pm DebianPackageManager) installedPackage(pkg string) error {
 	if err != nil {
 		return fmt.Errorf("not upgrading %q: it is not installed on this host", pkg)
 	}
+	// The status is three words: what was asked for the package, an error
+	// flag, and its state. The state alone says whether it is installed; a
+	// package on hold or marked for removal is still installed, and apt-get
+	// answers for those itself.
 	for _, line := range strings.Split(out, "\n") {
-		if strings.TrimSpace(line) == "install ok installed" {
+		if status := strings.Fields(line); len(status) == 3 && status[2] == "installed" {
 			return nil
 		}
 	}
