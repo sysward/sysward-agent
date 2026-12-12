@@ -157,7 +157,42 @@ func (pm *MacOSPackageManager) UpdatePackage(name string) error {
 	return errors.New("unsupported Homebrew architecture")
 }
 
+// errHomebrewNotOffered answers an upgrade job for a package this Mac's own
+// Homebrew does not list as outdated.
+var errHomebrewNotOffered = errors.New("Homebrew does not offer an update for this package on this Mac")
+
+// The two ways the upgrade reaches Homebrew, as variables so that a test can
+// stand in for it.
+var (
+	homebrewOutdated = homebrewInstallation.outdated
+	homebrewRun      = func(cmd *exec.Cmd) ([]byte, error) { return cmd.CombinedOutput() }
+)
+
+// homebrewOffers says whether the list holds the package by its whole name:
+// installation, kind and token, tap included.
+func homebrewOffers(offers []OsPackage, name string) bool {
+	for _, offer := range offers {
+		if offer.Name == name {
+			return true
+		}
+	}
+	return false
+}
+
 func (pm *MacOSPackageManager) upgradeHomebrew(brew homebrewInstallation, kind, token, name string) error {
+	// The server names the package, and the name is only as good as the rows
+	// it holds for this host. A named `brew upgrade` reads the package's
+	// definition, which is Ruby, before it knows whether the package is
+	// installed, so a name that is not one this Mac reports as outdated must
+	// never reach it. The list is read again here, not taken from the last
+	// check-in.
+	offers, err := homebrewOutdated(brew)
+	if err != nil {
+		return fmt.Errorf("checking Homebrew before the upgrade: %w", err)
+	}
+	if !homebrewOffers(offers, name) {
+		return errHomebrewNotOffered
+	}
 	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Minute)
 	defer cancel()
 	cmd, err := brew.command(ctx, "upgrade", "--"+kind, "--", token)
@@ -166,17 +201,15 @@ func (pm *MacOSPackageManager) upgradeHomebrew(brew homebrewInstallation, kind, 
 	}
 	pm.inventory = nil
 	pm.brewChanged = true
-	if out, err := cmd.CombinedOutput(); err != nil {
+	if out, err := homebrewRun(cmd); err != nil {
 		return homebrewCommandError(ctx, "upgrade", out, err)
 	}
-	offers, err := brew.outdated()
+	offers, err = homebrewOutdated(brew)
 	if err != nil {
 		return fmt.Errorf("verifying Homebrew upgrade: %w", err)
 	}
-	for _, offer := range offers {
-		if offer.Name == name {
-			return errors.New("Homebrew still reports this package as outdated")
-		}
+	if homebrewOffers(offers, name) {
+		return errors.New("Homebrew still reports this package as outdated")
 	}
 	return nil
 }
