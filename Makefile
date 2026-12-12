@@ -40,6 +40,15 @@ build_macos:
 	GOOS=darwin GOARCH=arm64 CGO_ENABLED=0 go build -ldflags "-s -X main.Version=`date -u +%Y%m%d`${BUILD_NUMBER}" -o sysward_darwin_arm64
 	GOOS=darwin GOARCH=amd64 CGO_ENABLED=0 go build -ldflags "-s -X main.Version=`date -u +%Y%m%d`${BUILD_NUMBER}" -o sysward_darwin_amd64
 
+# .deb and .rpm packages and an apt and a yum repository, in dist/. Not part of
+# the agent release: see packaging/README.md.
+.PHONY: packages packages_test
+packages:
+	packaging/build.sh dist
+
+packages_test:
+	cd packaging && GOTOOLCHAIN=$(OPENBSD_GO_TOOLCHAIN) go vet ./... && GOTOOLCHAIN=$(OPENBSD_GO_TOOLCHAIN) go test -count=1 ./...
+
 docker: docker_build docker_run
 
 docker_build:

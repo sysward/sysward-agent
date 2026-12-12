@@ -1,0 +1,44 @@
+---
+- name: Check the settings
+  ansible.builtin.assert:
+    that:
+      - sysward_agent_api_key is string
+      - sysward_agent_api_key is match('^[A-Za-z0-9_-]+$')
+      - sysward_agent_url is match('^https://[A-Za-z0-9._:-]+/?$') or
+        sysward_agent_url is match('^http://(127\.0\.0\.1|localhost|\[::1\])(:[0-9]+)?/?$')
+      - sysward_agent_install_method in ['script', 'package']
+      - sysward_agent_group is string
+      - sysward_agent_group is match('^[^\x00-\x1f\x7f]{0,100}$')
+    fail_msg: >-
+      Set sysward_agent_api_key to the key from the SysWard dashboard,
+      sysward_agent_url to the https address of your SysWard (scheme and host
+      only; plain http is accepted only for localhost, 127.0.0.1 and [::1])
+      and sysward_agent_install_method to script or package.
+    quiet: true
+
+- name: See whether the host is already connected
+  ansible.builtin.stat:
+    path: /opt/sysward/bin/config.json
+  register: sysward_agent_config
+
+- name: Install cron, which runs the agent
+  ansible.builtin.package:
+    name: "{{ 'cronie' if ansible_facts['os_family'] == 'RedHat' else 'cron' }}"
+    state: present
+
+- name: Start cron
+  ansible.builtin.service:
+    name: "{{ 'crond' if ansible_facts['os_family'] == 'RedHat' else 'cron' }}"
+    state: started
+    enabled: true
+  when: ansible_facts['service_mgr'] == 'systemd'
+
+- name: Install from the script
+  ansible.builtin.include_tasks: script.yml
+  when:
+    - sysward_agent_install_method == 'script'
+    - not sysward_agent_config.stat.exists
+
+- name: Install from the package repository
+  ansible.builtin.include_tasks: package.yml
+  when: sysward_agent_install_method == 'package'

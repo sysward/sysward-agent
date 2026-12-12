@@ -1,0 +1,86 @@
+---
+# The install script downloads the agent, writes its configuration and runs it
+# once. It runs only on a host that is not connected yet.
+- name: Install what the install script needs
+  ansible.builtin.package:
+    name: [wget, ca-certificates]
+    state: present
+
+- name: Make a private directory for the install script
+  ansible.builtin.tempfile:
+    state: directory
+    prefix: sysward-install.
+  register: sysward_agent_tmp
+
+- name: Make a private file for the agent key
+  ansible.builtin.tempfile:
+    state: file
+    prefix: sysward-key.
+  register: sysward_agent_key_file
+  changed_when: false
+
+- name: Fetch and run the install script
+  block:
+    # An appliance usually has a certificate from an authority of your own.
+    # Its certificate (PEM) is given in sysward_agent_ca_file and is used for
+    # this download only: it is not added to the host's trusted authorities.
+    - name: Copy the certificate authority of a private SysWard
+      ansible.builtin.copy:
+        src: "{{ sysward_agent_ca_file }}"
+        dest: "{{ sysward_agent_tmp.path }}/ca.pem"
+        mode: "0600"
+      when: sysward_agent_ca_file | length > 0
+
+    - name: Fetch the install script
+      ansible.builtin.uri:
+        url: "{{ sysward_agent_url | regex_replace('/$', '') }}/install.sh"
+        dest: "{{ sysward_agent_tmp.path }}/install.sh"
+        mode: "0700"
+        ca_path: "{{ (sysward_agent_tmp.path ~ '/ca.pem') if sysward_agent_ca_file | length > 0 else omit }}"
+        follow_redirects: none
+        # Plain http is accepted only for this same host, and a request to
+        # this host never goes through a proxy.
+        use_proxy: "{{ not (sysward_agent_url is match('^http://')) }}"
+        status_code: 200
+
+    # The key is read from a file only root can read, so it is not in the
+    # environment or the arguments of the task, which Ansible's transport can
+    # show. The shell passes it to the script in the script's own environment.
+    - name: Write the agent key
+      ansible.builtin.copy:
+        content: "{{ sysward_agent_api_key }}\n"
+        dest: "{{ sysward_agent_key_file.path }}"
+        mode: "0600"
+      no_log: true
+      changed_when: false
+
+    - name: Run the install script
+      ansible.builtin.command:
+        argv:
+          - /bin/sh
+          - -c
+          - 'API_KEY=$(cat "$1") SYSWARD_URL=$2 exec /bin/sh "$3"'
+          - sysward-install
+          - "{{ sysward_agent_key_file.path }}"
+          - "{{ sysward_agent_url | regex_replace('/$', '') }}"
+          - "{{ sysward_agent_tmp.path }}/install.sh"
+        creates: /opt/sysward/bin/config.json
+      no_log: true
+
+    # The install script takes no group. The agent names its group on a run
+    # of its own.
+    - name: Put the host in its group
+      ansible.builtin.command:
+        argv: ["./sysward", "-install", "-group", "{{ sysward_agent_group }}"]
+        chdir: /opt/sysward/bin
+      when: sysward_agent_group | length > 0
+  always:
+    - name: Remove the install script
+      ansible.builtin.file:
+        path: "{{ sysward_agent_tmp.path }}"
+        state: absent
+
+    - name: Remove the agent key file
+      ansible.builtin.file:
+        path: "{{ sysward_agent_key_file.path }}"
+        state: absent

@@ -1,0 +1,51 @@
+---
+# The key from the "Add a host" page of the SysWard dashboard. Required.
+# Keep it in a vault, not in a playbook.
+sysward_agent_api_key: ""
+
+# Your SysWard: https://sysward.com, or the https address of your appliance.
+# Plain http is accepted only for localhost, 127.0.0.1 and [::1].
+sysward_agent_url: "https://sysward.com"
+
+# The certificate (PEM file on the machine that runs Ansible) of the authority
+# that signed your appliance's certificate, when it is not one the hosts trust
+# already. Used to check the download of the install script, and for nothing
+# else. Empty: the hosts' own trusted authorities.
+sysward_agent_ca_file: ""
+
+# Put the host in this group when it first registers, creating the group if
+# needed. Empty: no group.
+sysward_agent_group: ""
+
+# How the agent is installed:
+#   script   the install script your SysWard serves (works everywhere)
+#   package  the sysward-agent .deb or .rpm from a package repository
+sysward_agent_install_method: script
+
+# --- package method only -----------------------------------------------------
+
+# Address of the package repositories: the directory that holds apt/ and yum/.
+sysward_agent_repo_url: ""
+
+# The full fingerprint (40 hex digits, spaces allowed) of the repositories'
+# signing key, from the SysWard documentation, not from the
+# repository itself. Required. The key downloaded from the repository is used
+# only if it has exactly this fingerprint.
+sysward_agent_repo_key_fingerprint: ""
+
+# The repositories' public signing key. The armored form is for yum, the
+# binary form for apt.
+sysward_agent_repo_key_url: "{{ sysward_agent_repo_url }}/sysward-agent-key.asc"
+sysward_agent_repo_apt_key_url: "{{ sysward_agent_repo_url }}/sysward-agent-key.gpg"
+
+# present keeps the installed version; latest upgrades the package on each run.
+sysward_agent_package_state: present
+
+# New versions of the agent come from the package manager. Set to true to also
+# let the agent replace itself with a release it downloads (the older update
+# path, which is not covered by the package signature).
+sysward_agent_self_update: false
+
+# Repositories and keys are fetched over https. Only a test against a local
+# repository should set this.
+sysward_agent_repo_allow_http: false
