@@ -17,6 +17,9 @@ type AgentData struct {
 	CustomHostname     string             `json:"custom_hostname"`
 	Hostname           string             `json:"hostname"`
 	RebootRequired     bool               `json:"reboot_required"`
+	// Capabilities are the newer job types this agent runs ("reboot"). A
+	// server that does not know the field ignores it.
+	Capabilities []string `json:"capabilities,omitempty"`
 }
 
 func (a AgentData) ToJson() (string, error) {

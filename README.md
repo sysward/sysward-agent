@@ -15,6 +15,12 @@ Select the operating system on the SysWard dashboard's **Install agent** page to
 
 Keep BSD base systems updated with the operating system's own tooling. The agent handles third-party packages. Release validation uses Alpine 3.24, FreeBSD 14.5 and OpenBSD 8.0 on amd64.
 
+## Restarts on Linux
+
+A SysWard group can ask for hosts to be restarted inside its maintenance window after patching. The setting is off unless someone turns it on for the group. The Linux agent tells SysWard at check-in that it runs restart jobs; SysWard sends one only to an agent that says so, for a host that reports it needs a restart, after the host's upgrades have finished.
+
+When a restart job arrives the agent first checks again whether the host needs a restart. If it does not, because it was restarted since its last check-in, the agent does nothing and reports the job as skipped. Otherwise the agent schedules the restart one minute ahead (`shutdown -r +1`, or `reboot` after a minute where there is no `shutdown` command), reports the job, and finishes its check-in. The commands are also looked for in `/usr/sbin` and `/sbin`, which cron's `PATH` often leaves out. On SUSE the agent reads `zypper needs-rebooting` to tell whether a restart is needed. A restart runs after every other job the agent was handed in the same run. Agents on macOS, FreeBSD and OpenBSD do not run restart jobs.
+
 ## macOS and Homebrew
 
 Choose **macOS (Apple Silicon)** on the dashboard’s **Install agent** page and run its command in Terminal. The installer registers a `launchd` system service that checks in every five minutes. The agent checks SysWard’s HTTPS release manifest, verifies the checksum and code signature, and replaces its binary when a newer release is available. Run the same installer as root with `--uninstall` to stop the service, unregister the agent and remove its local files.

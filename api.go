@@ -2,9 +2,11 @@ package main
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io/ioutil"
 	"net/http"
+	"net/url"
 	"os"
 	"strings"
 
@@ -14,6 +16,7 @@ import (
 type WebApi interface {
 	JobPostBack(Job)
 	JobFailure(Job, string)
+	JobSkipped(Job, string)
 	GetJobs() string
 	CheckIn(AgentData) error
 }
@@ -37,16 +40,18 @@ func (r SyswardApi) CheckIn(agentData AgentData) error {
 		fmt.Println(string(formatted_output))
 	}
 	post_data := strings.NewReader(o)
+	// The address carries the API key in its query string, and the errors of
+	// net/http quote the address: neither the log nor the caller gets it.
 	req, err := http.NewRequest("POST", config.agentCheckinUrl(), post_data)
 	if err != nil {
-		logging.LogMsg(fmt.Sprintf("[fatal] %s", err))
-		return err
+		logging.LogMsg(fmt.Sprintf("[fatal] %s", withoutAddress(err)))
+		return errors.New("check-in failed: " + withoutAddress(err))
 	}
 	str, err := client.Do(req)
 
 	if err != nil {
-		logging.LogMsg(fmt.Sprintf("[fatal] %s", err))
-		return err
+		logging.LogMsg(fmt.Sprintf("[fatal] %s", withoutAddress(err)))
+		return errors.New("check-in failed: " + withoutAddress(err))
 	}
 	defer str.Body.Close()
 	if str.StatusCode < http.StatusOK || str.StatusCode >= http.StatusMultipleChoices {
@@ -63,7 +68,11 @@ func (r SyswardApi) GetJobs() string {
 	jreq, err := client.Get(job_url)
 
 	if err != nil || jreq.StatusCode != 200 {
-		logging.LogMsg(fmt.Sprintf("Error requesting jobs: %s", err))
+		if err != nil {
+			logging.LogMsg("Error requesting jobs: " + withoutAddress(err))
+		} else {
+			logging.LogMsg(fmt.Sprintf("Error requesting jobs: status %d", jreq.StatusCode))
+		}
 		return ""
 	}
 
@@ -81,48 +90,64 @@ func (r SyswardApi) GetJobs() string {
 
 func (r SyswardApi) JobFailure(job Job, error_string string) {
 	logging.LogMsg("Posting job FAIL")
-	client := r.httpClient
-	data := struct {
+	r.postJobResult(struct {
 		JobId        int    `json:"job_id"`
 		Status       string `json:"status"`
 		ErrorMessage string `json:"error_message"`
-	}{
-		job.JobId,
-		"failure",
-		error_string,
-	}
-	o, err := json.Marshal(data)
-	if err != nil {
-		panic(err)
-	}
-	post_data := strings.NewReader(string(o))
-	req, err := http.NewRequest("POST", config.fetchJobPostbackUrl(), post_data)
-	req.Header.Add("X-Sysward-Uid", getSystemUID())
-	_, err = client.Do(req)
-	if err != nil {
-		fmt.Println("Error posting to: " + config.fetchJobPostbackUrl())
-		panic(err)
-	}
+	}{job.JobId, "failure", error_string})
 }
 
 func (r SyswardApi) JobPostBack(job Job) {
-	client := r.httpClient
-	data := struct {
+	r.postJobResult(struct {
 		JobId  int    `json:"job_id"`
 		Status string `json:"status"`
-	}{
-		job.JobId,
-		"success",
-	}
+	}{job.JobId, "success"})
+}
+
+// JobSkipped reports a job the agent decided not to run, with the reason. It
+// is only used for a restart the host turned out not to need.
+func (r SyswardApi) JobSkipped(job Job, reason string) {
+	r.postJobResult(struct {
+		JobId        int    `json:"job_id"`
+		Status       string `json:"status"`
+		ErrorMessage string `json:"error_message"`
+	}{job.JobId, "skipped", reason})
+}
+
+// postJobResult sends a job's result. A result that cannot be delivered is
+// logged and the run goes on: the work is already done (for a restart, the
+// system has already been told to go down), and the rest of the run, the
+// check-in above all, is still worth doing.
+func (r SyswardApi) postJobResult(data interface{}) {
 	o, err := json.Marshal(data)
 	if err != nil {
 		panic(err)
 	}
-	post_data := strings.NewReader(string(o))
-	req, err := http.NewRequest("POST", config.fetchJobPostbackUrl(), post_data)
-	req.Header.Add("X-Sysward-Uid", getSystemUID())
-	_, err = client.Do(req)
+	// The address carries the API key in its query string, and the errors of
+	// net/http quote the address: neither goes to the log.
+	req, err := http.NewRequest("POST", config.fetchJobPostbackUrl(), strings.NewReader(string(o)))
 	if err != nil {
-		panic(err)
+		logging.LogMsg("Error building the job report: " + withoutAddress(err))
+		return
 	}
+	req.Header.Add("X-Sysward-Uid", getSystemUID())
+	resp, err := r.httpClient.Do(req)
+	if err != nil {
+		logging.LogMsg("Error posting the job report: " + withoutAddress(err))
+		return
+	}
+	resp.Body.Close()
+	if resp.StatusCode >= 300 {
+		logging.LogMsg(fmt.Sprintf("The job report was answered with status %d", resp.StatusCode))
+	}
+}
+
+// withoutAddress is the cause of a request error without the address it was
+// for: *url.Error prints the whole address, query string included.
+func withoutAddress(err error) string {
+	var ue *url.Error
+	if errors.As(err, &ue) && ue.Err != nil {
+		return ue.Err.Error()
+	}
+	return "the request could not be made"
 }

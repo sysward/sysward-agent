@@ -1,15 +1,34 @@
 package main
 
 import (
+	"errors"
 	"fmt"
 	"net"
 	"os"
+	"os/exec"
 	"runtime"
 	"strconv"
 	"strings"
 
 	"github.com/sysward/sysward-agent/logging"
 )
+
+// zypperRebootNeeded is ZYPPER_EXIT_INF_REBOOT_NEEDED.
+const zypperRebootNeeded = 102
+
+// exitCode is the exit status a command ended with, 0 for no error and -1
+// when the command did not run. A variable so that tests can say what a
+// command "exited" with.
+var exitCode = func(err error) int {
+	if err == nil {
+		return 0
+	}
+	var exit *exec.ExitError
+	if errors.As(err, &exit) {
+		return exit.ExitCode()
+	}
+	return -1
+}
 
 func rebootRequired() bool {
 	if agent.linux == "debian" {
@@ -20,8 +39,12 @@ func rebootRequired() bool {
 		return strings.Contains(out, "Reboot is required")
 	}
 	if agent.linux == "suse" {
-		out, _ := runner.Run("zypper", "ps", "-s")
-		return strings.Contains(out, "You may wish to restart these processes.")
+		// "zypper needs-rebooting" exits with 102 when the kernel or a core
+		// library was updated since the last boot. "zypper ps -s", which this
+		// used to read, says that some process uses a deleted file, which is
+		// true after most library updates and is no reason to restart a host.
+		_, err := runner.Run("zypper", "needs-rebooting")
+		return exitCode(err) == zypperRebootNeeded
 	}
 	if agent.linux == "freebsd" {
 		installed, installedErr := runner.Run("freebsd-version", "-k")
