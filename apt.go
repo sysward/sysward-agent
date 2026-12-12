@@ -7,13 +7,52 @@ import (
 	"fmt"
 	"github.com/sysward/sysward-agent/logging"
 	"os"
+	"regexp"
 	//	"strconv"
 	"strings"
 )
 
 type DebianPackageManager struct{}
 
+// debianPackageName is a package name as Debian allows it, with an optional
+// architecture after a colon: lower case letters, digits, plus, minus and full
+// stop, two characters or more, starting with a letter or a digit.
+var debianPackageName = regexp.MustCompile(`^[a-z0-9][a-z0-9+.-]+(:[a-z0-9-]+)?$`)
+
+// installedPackage is nil when pkg is exactly the name of a package installed
+// on this host.
+//
+// An upgrade job carries a name the server was told by a check-in. apt-get
+// takes a name it does not know that has a full stop in it for a regular
+// expression, and installs every package the expression matches, so a name
+// that is not a package here could install or upgrade many packages. Every
+// name this agent reports as upgradable is an installed package
+// (BuildPackageList asks dpkg about each), so nothing the agent reported is
+// refused here.
+func (pm DebianPackageManager) installedPackage(pkg string) error {
+	if !debianPackageName.MatchString(pkg) {
+		return fmt.Errorf("not upgrading %q: it is not a package name", pkg)
+	}
+	out, err := runner.Run("dpkg-query", "-W", "-f=${Status}\n", pkg)
+	if err != nil {
+		return fmt.Errorf("not upgrading %q: it is not installed on this host", pkg)
+	}
+	// The status is three words: what was asked for the package, an error
+	// flag, and its state. The state alone says whether it is installed; a
+	// package on hold or marked for removal is still installed, and apt-get
+	// answers for those itself.
+	for _, line := range strings.Split(out, "\n") {
+		if status := strings.Fields(line); len(status) == 3 && status[2] == "installed" {
+			return nil
+		}
+	}
+	return fmt.Errorf("not upgrading %q: it is not installed on this host", pkg)
+}
+
 func (pm DebianPackageManager) UpdatePackage(pkg string) error {
+	if err := pm.installedPackage(pkg); err != nil {
+		return err
+	}
 	out, err := runner.Run("apt-get",
 		"install",
 		"-y",

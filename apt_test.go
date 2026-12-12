@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	. "github.com/smartystreets/goconvey/convey"
+	"github.com/stretchr/testify/mock"
 )
 
 func TestPackagesThatNeedUpdates(t *testing.T) {
@@ -110,12 +111,86 @@ func TestChangeLog(t *testing.T) {
 	})
 }
 
+// An upgrade job names a package the server was told about by a check-in.
+// apt-get is run only for a name that is exactly an installed package: it
+// reads a name it does not know that has a full stop in it as a regular
+// expression.
+func TestPackageUpdatesOnlyForAnInstalledPackage(t *testing.T) {
+	packageManager = DebianPackageManager{}
+	Convey("Given an upgrade job", t, func() {
+		Convey("A name that is not a package name never reaches a command", func() {
+			for _, name := range []string{"", "a", "lib.*", "Apt", "-o", "--reinstall", "apt=1.0", "apt/stable", "a b", "apt*", "lib?", "apt:", ":amd64"} {
+				r := new(MockRunner)
+				runner = r
+				err := packageManager.UpdatePackage(name)
+				So(err, ShouldNotBeNil)
+				r.Mock.AssertNotCalled(t, "Run", "apt-get", mock.Anything)
+				r.Mock.AssertNotCalled(t, "Run", "dpkg-query", mock.Anything)
+			}
+		})
+
+		Convey("A package that is not installed is not handed to apt-get", func() {
+			r := new(MockRunner)
+			r.On("Run", "dpkg-query", []string{"-W", "-f=${Status}\n", "python3.99"}).
+				Return("dpkg-query: no packages found matching python3.99\n", errors.New("exit status 1"))
+			runner = r
+			err := packageManager.UpdatePackage("python3.99")
+			So(err, ShouldNotBeNil)
+			So(err.Error(), ShouldContainSubstring, "not installed")
+			r.Mock.AssertNotCalled(t, "Run", "apt-get", mock.Anything)
+		})
+
+		Convey("A package that was removed and left its configuration is not installed", func() {
+			r := new(MockRunner)
+			r.On("Run", "dpkg-query", []string{"-W", "-f=${Status}\n", "nginx"}).Return("deinstall ok config-files\n", nil)
+			runner = r
+			err := packageManager.UpdatePackage("nginx")
+			So(err, ShouldNotBeNil)
+			r.Mock.AssertNotCalled(t, "Run", "apt-get", mock.Anything)
+		})
+
+		Convey("An installed package is handed to apt-get whatever was last asked for it", func() {
+			for _, status := range []string{"hold ok installed\n", "deinstall ok installed\n", "unknown ok installed\n",
+				"deinstall ok config-files\ninstall ok installed\n"} {
+				r := new(MockRunner)
+				r.On("Run", "dpkg-query", []string{"-W", "-f=${Status}\n", "nginx"}).Return(status, nil)
+				r.On("Run", "apt-get", []string{"install", "-y", "-o", "Dpkg::Options::=--force-confdef",
+					"-o", "Dpkg::Options::=--force-confold", "nginx"}).Return("", nil)
+				runner = r
+				So(packageManager.UpdatePackage("nginx"), ShouldBeNil)
+				r.Mock.AssertExpectations(t)
+			}
+		})
+
+		Convey("A package that is unpacked or half installed is not handed to apt-get", func() {
+			for _, status := range []string{"install ok unpacked\n", "install ok half-installed\n", "install ok not-installed\n", "installed\n", ""} {
+				r := new(MockRunner)
+				r.On("Run", "dpkg-query", []string{"-W", "-f=${Status}\n", "nginx"}).Return(status, nil)
+				runner = r
+				So(packageManager.UpdatePackage("nginx"), ShouldNotBeNil)
+				r.Mock.AssertNotCalled(t, "Run", "apt-get", mock.Anything)
+			}
+		})
+
+		Convey("A package installed for two architectures, named with one, is upgraded", func() {
+			r := new(MockRunner)
+			r.On("Run", "dpkg-query", []string{"-W", "-f=${Status}\n", "libc6:i386"}).Return("install ok installed\n", nil)
+			r.On("Run", "apt-get", []string{"install", "-y", "-o", "Dpkg::Options::=--force-confdef",
+				"-o", "Dpkg::Options::=--force-confold", "libc6:i386"}).Return("", nil)
+			runner = r
+			So(packageManager.UpdatePackage("libc6:i386"), ShouldBeNil)
+			r.Mock.AssertExpectations(t)
+		})
+	})
+}
+
 func TestPackageUpdates(t *testing.T) {
 	packageManager = DebianPackageManager{}
 	Convey("Given a package name", t, func() {
 
 		Convey("The package should be upgraded", func() {
 			r := new(MockRunner)
+			r.On("Run", "dpkg-query", []string{"-W", "-f=${Status}\n", "apt"}).Return("install ok installed\n", nil)
 			r.On("Run", "apt-get", []string{
 				"install",
 				"-y",
@@ -132,6 +207,7 @@ func TestPackageUpdates(t *testing.T) {
 
 		Convey("The package should not upgrade if held", func() {
 			r := new(MockRunner)
+			r.On("Run", "dpkg-query", []string{"-W", "-f=${Status}\n", "apt"}).Return("install ok installed\n", nil)
 			r.On("Run", "apt-get", []string{
 				"install",
 				"-y",
