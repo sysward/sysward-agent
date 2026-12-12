@@ -38,6 +38,7 @@ build_openbsd:
 
 build_macos:
 	GOOS=darwin GOARCH=arm64 CGO_ENABLED=0 go build -ldflags "-s -X main.Version=`date -u +%Y%m%d`${BUILD_NUMBER}" -o sysward_darwin_arm64
+	GOOS=darwin GOARCH=amd64 CGO_ENABLED=0 go build -ldflags "-s -X main.Version=`date -u +%Y%m%d`${BUILD_NUMBER}" -o sysward_darwin_amd64
 
 docker: docker_build docker_run
 
