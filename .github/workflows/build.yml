@@ -32,6 +32,8 @@ jobs:
         with:
           name: sysward-hybrid-pilot
           path: sysward_linux_*
+      - name: Measure the hosted API with the pilot client
+        run: SYSWARD_PUBLIC_TLS_TEST=1 go test -count=1 -v -run '^TestHostedAgentTLS$' .
 
   test:
     runs-on: self-hosted

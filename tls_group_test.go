@@ -7,6 +7,7 @@ import (
 	"crypto/x509"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"testing"
 )
 
@@ -55,4 +56,24 @@ func TestAgentNegotiation(t *testing.T) {
 	if observedTLS(nil) != "http" || observedTLS(&tls.ConnectionState{}) != "unverified" {
 		t.Fatal("unverified connection")
 	}
+}
+
+// Exercise the real transport without sending credentials or creating a host.
+func TestHostedAgentTLS(t *testing.T) {
+	if os.Getenv("SYSWARD_PUBLIC_TLS_TEST") != "1" {
+		t.Skip("public endpoint test disabled")
+	}
+	old := config
+	defer func() { config = old }()
+	config = SyswardConfig{AgentConfig: ConfigSettings{Host: "sysward.com", Protocol: "https"}}
+	client := GetHttpClient()
+	resp, err := client.Head("https://sysward.com/api/v1/agent")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	if got := observedTLS(resp.TLS); got != "hybrid" {
+		t.Fatalf("hosted API negotiated %q", got)
+	}
+	t.Logf("Hosted API: %s, %s, HTTP %d", tls.VersionName(resp.TLS.Version), resp.TLS.CurveID, resp.StatusCode)
 }
