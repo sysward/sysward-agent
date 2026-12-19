@@ -14,6 +14,25 @@ on: push
 #  pull_request:
 
 jobs:
+  # Keep the existing update channel compatible with older kernels.
+  hybrid-pilot:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.26.11'
+      - run: SKIP_UPDATES=true go test ./...
+      - name: Build separate pilot binaries
+        run: |
+          for arch in amd64 arm64; do
+            CGO_ENABLED=0 GOOS=linux GOARCH="$arch" go build -ldflags "-X main.Version=$(date -u +%Y%m%d)${GITHUB_RUN_ID}" -o "sysward_linux_$arch" .
+          done
+      - uses: actions/upload-artifact@v4
+        with:
+          name: sysward-hybrid-pilot
+          path: sysward_linux_*
+
   test:
     runs-on: self-hosted
     steps:

@@ -7,6 +7,7 @@ import (
 )
 
 type ConfigSettings struct {
+	VerifyTLS      bool   `json:"verify_tls,omitempty"`
 	Host           string `json:"host"`
 	Protocol       string `json:"protocol"`
 	Interval       string `json:"interval"`

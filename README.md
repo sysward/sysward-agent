@@ -32,3 +32,18 @@ Run `make build_macos` to build `sysward_darwin_arm64` and `sysward_darwin_amd64
 # License
 
 SEE LICENSE.md
+
+## Post-quantum pilot
+
+The separate `sysward-hybrid-pilot` artifact uses Go 1.26 for Linux amd64 and arm64.
+Keep the standard release on older kernels. On a test host with Linux 3.2 or later, use the matching pilot binary.
+Set `skip_self_update` to true in the pilot configuration to keep the regular channel from replacing it.
+Keep the original binary and configuration for rollback.
+
+Hosted Sysward connections require HTTPS and a trusted certificate.
+For private appliances, install a trusted certificate with a matching hostname. Set `verify_tls` to true in config.json.
+Existing private deployments outside macOS retain their earlier behavior until you enable verification.
+
+The optional `crypto_inventory` report includes the job request exchange and local OpenSSH and OpenSSL capabilities.
+Failed queries and missing tools give unknown results. The agent never sends the tool output or private keys.
+Go 1.26 builds report hybrid or classical only for a verified connection.

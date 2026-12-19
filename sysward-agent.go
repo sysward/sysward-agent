@@ -24,6 +24,8 @@ import (
 )
 
 type Agent struct {
+	queryCrypto    func(string, ...string) string
+	jobTLS         string
 	runner         Runner
 	fileReader     SystemFileReader
 	fileWriter     SystemFileWriter
@@ -34,10 +36,11 @@ type Agent struct {
 
 func NewAgent() *Agent {
 	agent = Agent{
-		runner:     SyswardRunner{},
-		fileReader: SyswardFileReader{},
-		fileWriter: SyswardFileWriter{},
-		api:        SyswardApi{httpClient: GetHttpClient()},
+		queryCrypto: localCryptoQuery,
+		runner:      SyswardRunner{},
+		fileReader:  SyswardFileReader{},
+		fileWriter:  SyswardFileWriter{},
+		api:         SyswardApi{},
 	}
 	runner = agent.runner
 	fileReader = agent.fileReader
@@ -103,14 +106,33 @@ func (a *Agent) startup(platform string) {
 	checkPreReqs()
 	logging.LogMsg("pre-reqs verified")
 	configSettings := NewConfig("config.json")
+	if configSettings.VerifyTLS || hosted(configSettings.Host) {
+		configSettings.Protocol = "https"
+	}
 	config = SyswardConfig{AgentConfig: configSettings}
+	// NewAgent runs before config.json is available.
+	a.api = SyswardApi{httpClient: GetHttpClient(), jobTLS: &a.jobTLS}
+	api = a.api
 }
 
 var DefaultDialer = &net.Dialer{Timeout: 2 * time.Second, KeepAlive: 2 * time.Second}
 
+func hosted(host string) bool {
+	name := (&url.URL{Host: host}).Hostname()
+	name = strings.ToLower(strings.TrimSuffix(name, "."))
+	return name == "sysward.com" || strings.HasSuffix(name, ".sysward.com")
+}
+
 func GetHttpClient() http.Client {
+	settings := ConfigSettings{}
+	if config != nil {
+		settings = config.Config()
+	}
+	// Retain legacy trust behavior only for private appliances until their
+	// operators install a trusted certificate and set verify_tls.
+	verify := runtime.GOOS == "darwin" || settings.VerifyTLS || hosted(settings.Host)
 	tr := &http.Transport{
-		TLSClientConfig:     &tls.Config{InsecureSkipVerify: runtime.GOOS != "darwin"},
+		TLSClientConfig:     &tls.Config{InsecureSkipVerify: !verify},
 		Dial:                DefaultDialer.Dial,
 		TLSHandshakeTimeout: 2 * time.Second,
 	}
@@ -124,6 +146,14 @@ func GetHttpClient() http.Client {
 	// silent until someone kills the process (seen while testing against a
 	// server that accepted the connection and never answered).
 	client := http.Client{Transport: tr, Timeout: httpTimeout}
+	if verify {
+		client.CheckRedirect = func(req *http.Request, via []*http.Request) error {
+			if len(via) >= 10 || req.URL.Scheme != "https" || req.URL.Host != via[0].URL.Host {
+				return http.ErrUseLastResponse
+			}
+			return nil
+		}
+	}
 	return client
 }
 
@@ -202,6 +232,7 @@ func (a *Agent) Run() {
 
 	logging.LogMsg("checking jobs - start")
 
+	a.jobTLS = ""
 	jobs := getJobs(config.Config())
 
 	runAllJobs(jobs)
@@ -223,7 +254,9 @@ func (a *Agent) Run() {
 	installedPackages := packageManager.BuildInstalledPackageList()
 	installedInventory := packageManager.BuildInstalledInventory()
 
+	inventory := cryptoInventory(a.queryCrypto, a.jobTLS)
 	agentData := AgentData{
+		Crypto:             &inventory,
 		Packages:           packages,
 		SystemUpdates:      counts,
 		OperatingSystem:    operatingSystem,
@@ -547,6 +580,7 @@ func main() {
 	}
 
 	if err == nil {
+		resp.Body.Close()
 		if resp.TLS != nil {
 			logging.LogMsg("API using https, switching config protocol")
 			newConfig := config.Config()
