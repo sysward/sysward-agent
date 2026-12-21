@@ -187,6 +187,7 @@ UBUNTU_CODENAME=focal
 	defer func() { rebootGOOS = wasGOOS }()
 
 	agentData := AgentData{
+		Crypto:             &CryptoInventory{},
 		Packages:           packageManager.BuildPackageList(),
 		SystemUpdates:      packageManager.UpdateCounts(),
 		OperatingSystem:    getOsInformation(),
@@ -201,7 +202,7 @@ UBUNTU_CODENAME=focal
 	api = a
 
 	Convey("Agent run should checkin, and gather system information", t, func() {
-		agent := Agent{}
+		agent := Agent{queryCrypto: func(string, ...string) string { return "" }}
 		agent.Run()
 		//r.Mock.AssertExpectations(t)
 		//f.Mock.AssertExpectations(t)

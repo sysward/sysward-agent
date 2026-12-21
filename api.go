@@ -22,6 +22,7 @@ type WebApi interface {
 }
 
 type SyswardApi struct {
+	jobTLS     *string
 	httpClient http.Client
 }
 
@@ -67,6 +68,12 @@ func (r SyswardApi) GetJobs() string {
 	job_url := config.fetchJobUrl(getSystemUID())
 	jreq, err := client.Get(job_url)
 
+	if err == nil {
+		defer jreq.Body.Close()
+		if r.jobTLS != nil && jreq.StatusCode == http.StatusOK && jreq.Request.URL.Host == config.Config().Host {
+			*r.jobTLS = observedTLS(jreq.TLS)
+		}
+	}
 	if err != nil || jreq.StatusCode != 200 {
 		if err != nil {
 			logging.LogMsg("Error requesting jobs: " + withoutAddress(err))
@@ -82,8 +89,6 @@ func (r SyswardApi) GetJobs() string {
 		logging.LogMsg(fmt.Sprintf("Error reading jobs: %s", err))
 		return ""
 	}
-
-	jreq.Body.Close()
 
 	return string(j)
 }
