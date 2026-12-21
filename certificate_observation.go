@@ -7,6 +7,9 @@ import (
 	"time"
 )
 
+// Bound optional observation work without rejecting a longer chain on the connection.
+const maxObservedCertificates = 16
+
 // Only the current successful job request can contribute a certificate result.
 // The worker never touches the client, the request, the job or the next run.
 type jobObservation struct {
@@ -15,7 +18,7 @@ type jobObservation struct {
 }
 
 func (j *jobObservation) observeCertificate(host string, state *tls.ConnectionState) {
-	if host == "" {
+	if host == "" || (state != nil && len(state.PeerCertificates) > maxObservedCertificates) {
 		return
 	}
 	result := make(chan string, 1)
@@ -68,6 +71,10 @@ func checkCertificate(host string, peers []*x509.Certificate, roots *x509.CertPo
 	_, err := leaf.Verify(x509.VerifyOptions{
 		DNSName: host, Roots: roots, Intermediates: intermediates, CurrentTime: now,
 	})
+	return certificateLabel(err, now)
+}
+
+func certificateLabel(err error, now time.Time) string {
 	if err == nil {
 		return "trusted"
 	}
@@ -82,7 +89,7 @@ func checkCertificate(host string, peers []*x509.Certificate, roots *x509.CertPo
 		return "hostname_mismatch"
 	case errors.As(err, &unknown):
 		return "unknown_authority"
-	case errors.As(err, &invalid) && invalid.Reason == x509.Expired:
+	case errors.As(err, &invalid) && invalid.Reason == x509.Expired && invalid.Cert != nil:
 		if now.Before(invalid.Cert.NotBefore) {
 			return "not_yet_valid"
 		}

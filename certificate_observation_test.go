@@ -187,3 +187,40 @@ func TestObservationDoesNotWaitForTrustStore(t *testing.T) {
 		t.Fatal("previous result leaked into HTTP check-in")
 	}
 }
+
+func TestCertificateObservationLimits(t *testing.T) {
+	var obs jobObservation
+	obs.observeCertificate("server.invalid", &tls.ConnectionState{PeerCertificates: make([]*x509.Certificate, maxObservedCertificates+1)})
+	if obs.result != nil {
+		t.Fatal("unexpected result for oversized chain")
+	}
+	if got := certificateLabel(x509.SystemRootsError{}, time.Now()); got != "no_roots" {
+		t.Fatal(got)
+	}
+	if got := certificateLabel(x509.CertificateInvalidError{Reason: x509.IncompatibleUsage}, time.Now()); got != "invalid" {
+		t.Fatal(got)
+	}
+}
+
+func TestRedirectedJobDoesNotReportCertificate(t *testing.T) {
+	oldConfig, oldReader := config, fileReader
+	defer func() { config, fileReader = oldConfig, oldReader }()
+	r := new(MockReader)
+	r.On("FileExists", "/opt/sysward/bin/uid").Return(true)
+	r.On("ReadFile", "/opt/sysward/bin/uid").Return([]byte("redirect-test"), nil)
+	fileReader = r
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/api/v1/jobs" {
+			http.Redirect(w, r, "/redirected", http.StatusFound)
+			return
+		}
+		io.WriteString(w, "[]")
+	}))
+	defer server.Close()
+	config = SyswardConfig{AgentConfig: ConfigSettings{Host: server.Listener.Addr().String(), Protocol: "http"}}
+	var obs jobObservation
+	a := SyswardApi{httpClient: *server.Client(), observation: &obs}
+	if got := a.GetJobs(); got != "[]" || obs.result != nil {
+		t.Fatalf("redirect response %q, result %v", got, obs.result)
+	}
+}

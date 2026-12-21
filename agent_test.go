@@ -1,7 +1,7 @@
 package main
 
 import (
-	"errors"
+	"io"
 	"io/ioutil"
 	"net/http"
 	"net/http/httptest"
@@ -127,7 +127,20 @@ func TestAgentRun(t *testing.T) {
 	t.Setenv("SKIP_UPDATES", "true")
 	// Run() pings the API; point it at a local server so the test neither
 	// depends on config set by an earlier test nor dials config.json's host.
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {}))
+	t.Setenv("HTTPS_PROXY", "")
+	checkedIn := make(chan string, 1)
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/api/v1/jobs":
+			io.WriteString(w, "[]")
+		case "/api/v1/agent":
+			body, err := io.ReadAll(r.Body)
+			if err != nil {
+				t.Error(err)
+			}
+			checkedIn <- string(body)
+		}
+	}))
 	defer server.Close()
 	config = SyswardConfig{AgentConfig: ConfigSettings{Host: server.Listener.Addr().String(), Protocol: "http", ApiKey: "test"}}
 	// rebootRequired() reads /var/run/reboot-required only on debian.
@@ -141,9 +154,6 @@ func TestAgentRun(t *testing.T) {
 
 	f := new(MockReader)
 	f.On("ReadFile", "/sys/class/dmi/id/product_uuid").Return([]byte("UUID"), nil)
-
-	a := new(MockSyswardApi)
-	a.On("GetJobs").Return("")
 
 	pm := new(MockPackageManager)
 	pm.On("UpdatePackageLists").Return(nil)
@@ -189,7 +199,7 @@ UBUNTU_CODENAME=focal
 	defer func() { rebootGOOS = wasGOOS }()
 
 	agentData := AgentData{
-		Crypto:             &CryptoInventory{SSHKEX: "supported", SSHKey: "absent"},
+		Crypto:             &CryptoInventory{CertStatus: "http", AgentTLS: "http", SSHKEX: "supported", SSHKey: "absent"},
 		Packages:           packageManager.BuildPackageList(),
 		SystemUpdates:      packageManager.UpdateCounts(),
 		OperatingSystem:    getOsInformation(),
@@ -200,8 +210,12 @@ UBUNTU_CODENAME=focal
 		Capabilities:       []string{rebootCapability},
 	}
 
-	a.On("CheckIn", agentData).Return(errors.New("foo"))
-	api = a
+	want, err := agentData.ToJson()
+	if err != nil {
+		t.Fatal(err)
+	}
+	oldAPI := api
+	defer func() { api = oldAPI }()
 
 	Convey("Agent run should checkin, and gather system information", t, func() {
 		agent := Agent{queryCrypto: func(name string, args ...string) string {
@@ -210,10 +224,13 @@ UBUNTU_CODENAME=focal
 			}
 			return ""
 		}}
+		api = SyswardApi{httpClient: *server.Client(), observation: &agent.observation}
 		agent.Run()
-		//r.Mock.AssertExpectations(t)
-		//f.Mock.AssertExpectations(t)
-		a.Mock.AssertExpectations(t)
-		//pm.Mock.AssertExpectations(t)
+		select {
+		case got := <-checkedIn:
+			So(got, ShouldEqual, want)
+		default:
+			t.Fatal("no check-in")
+		}
 	})
 }

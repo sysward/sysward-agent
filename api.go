@@ -90,7 +90,7 @@ func (r SyswardApi) GetJobs() string {
 		return ""
 	}
 
-	if r.observation != nil && jreq.Request.URL.Host == config.Config().Host {
+	if r.observation != nil && jreq.Request != nil && jreq.Request.URL != nil && jreq.Request.URL.Host == config.Config().Host {
 		r.observation.transport = observedTLS(jreq.TLS)
 		if jreq.Request.Response == nil {
 			r.observation.observeCertificate(jreq.Request.URL.Hostname(), jreq.TLS)
