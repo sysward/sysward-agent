@@ -3,6 +3,7 @@ package main
 import "encoding/json"
 
 type AgentData struct {
+	Crypto             *CryptoInventory   `json:"crypto_inventory,omitempty"`
 	Packages           []OsPackage        `json:"packages"`
 	SystemUpdates      Updates            `json:"system_updates"`
 	PackageScanFailed  bool               `json:"package_scan_failed,omitempty"`

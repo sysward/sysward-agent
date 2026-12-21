@@ -32,3 +32,15 @@ Run `make build_macos` to build `sysward_darwin_arm64` and `sysward_darwin_amd64
 # License
 
 SEE LICENSE.md
+
+### Optional crypto inventory
+
+Each check-in reports the capabilities that local SSH and OpenSSL commands list.
+The agent sends only result labels. It does not send keys, configurations, or command output.
+Missing commands, failed queries and timeouts leave the corresponding fields empty.
+Each local query has a 500 ms timeout.
+
+The agent reports the transport of the latest successful request for jobs in the same run.
+HTTP identifies a plaintext connection. Unverified means that the TLS client supplied no verified certificate chain.
+If a verified connection lacks group information, the agent omits the exchange result.
+The inventory does not change the TLS configuration or SSH settings.

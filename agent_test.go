@@ -17,6 +17,8 @@ func TestNewAgent(t *testing.T) {
 		r := new(MockRunner)
 		r.On("Run", "whoami", []string{}).Return("root", nil)
 		agent := NewAgent()
+		So(agent.api.(SyswardApi).jobTLS, ShouldEqual, &agent.jobTLS)
+		So(agent.queryCrypto, ShouldNotBeNil)
 		runner = r
 		config_json, _ := ioutil.ReadFile("config.json")
 		f.On("ReadFile", "config.json").Return(config_json, nil)
@@ -187,6 +189,7 @@ UBUNTU_CODENAME=focal
 	defer func() { rebootGOOS = wasGOOS }()
 
 	agentData := AgentData{
+		Crypto:             &CryptoInventory{SSHKEX: "supported", SSHKey: "absent"},
 		Packages:           packageManager.BuildPackageList(),
 		SystemUpdates:      packageManager.UpdateCounts(),
 		OperatingSystem:    getOsInformation(),
@@ -201,7 +204,12 @@ UBUNTU_CODENAME=focal
 	api = a
 
 	Convey("Agent run should checkin, and gather system information", t, func() {
-		agent := Agent{}
+		agent := Agent{queryCrypto: func(name string, args ...string) string {
+			if name == "ssh" {
+				return "mlkem768x25519-sha256"
+			}
+			return ""
+		}}
 		agent.Run()
 		//r.Mock.AssertExpectations(t)
 		//f.Mock.AssertExpectations(t)
