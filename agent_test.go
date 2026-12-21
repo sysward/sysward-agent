@@ -17,7 +17,7 @@ func TestNewAgent(t *testing.T) {
 		r := new(MockRunner)
 		r.On("Run", "whoami", []string{}).Return("root", nil)
 		agent := NewAgent()
-		So(agent.api.(SyswardApi).jobTLS, ShouldEqual, &agent.jobTLS)
+		So(agent.api.(SyswardApi).observation, ShouldEqual, &agent.observation)
 		So(agent.queryCrypto, ShouldNotBeNil)
 		runner = r
 		config_json, _ := ioutil.ReadFile("config.json")

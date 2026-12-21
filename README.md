@@ -44,3 +44,16 @@ The agent reports the transport of the latest successful request for jobs in the
 HTTP identifies a plaintext connection. Unverified means that the TLS client supplied no verified certificate chain.
 If a verified connection lacks group information, the agent omits the exchange result.
 The inventory does not change the TLS configuration or SSH settings.
+
+### Server certificate observation
+
+The agent reports `cert_status` separately from `agent_tls` for a successful job request without redirects.
+The agent tests the server name, dates and trust chain with the certificates from that connection.
+It uses the local trust store. It accepts the existing result when the client already verified the chain.
+An unverified connection can still present a certificate that passes this test.
+If the result is unavailable when the agent prepares its report, the agent omits the field.
+
+This observation makes no additional request to the server.
+It does not change the protocol, trust policy, proxy, job handling or update configuration.
+Appliances retain their existing behavior even with self-signed, expired or mismatched certificates.
+Clients that require a valid certificate still reject invalid certificates.

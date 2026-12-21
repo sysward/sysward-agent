@@ -9,11 +9,12 @@ import (
 
 // Only send the results of local capability queries, never keys or configuration.
 type CryptoInventory struct {
-	SSHKEX    string `json:"ssh_kex,omitempty"`
-	SSHKey    string `json:"ssh_key,omitempty"`
-	SSHServer string `json:"ssh_server,omitempty"`
-	OpenSSL   string `json:"openssl,omitempty"`
-	AgentTLS  string `json:"agent_tls,omitempty"`
+	CertStatus string `json:"cert_status,omitempty"`
+	SSHKEX     string `json:"ssh_kex,omitempty"`
+	SSHKey     string `json:"ssh_key,omitempty"`
+	SSHServer  string `json:"ssh_server,omitempty"`
+	OpenSSL    string `json:"openssl,omitempty"`
+	AgentTLS   string `json:"agent_tls,omitempty"`
 }
 
 func localCryptoQuery(name string, args ...string) string {

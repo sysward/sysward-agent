@@ -57,12 +57,12 @@ func TestCryptoJobsObservation(t *testing.T) {
 			s.Start()
 		}
 		config = SyswardConfig{AgentConfig: ConfigSettings{Host: s.Listener.Addr().String(), Protocol: protocol}}
-		var got string
+		var observation jobObservation
 		client := *s.Client()
 		if tc.secure {
 			client.Transport.(*http.Transport).TLSClientConfig.InsecureSkipVerify = true
 		}
-		a := SyswardApi{httpClient: client, jobTLS: &got}
+		a := SyswardApi{httpClient: client, observation: &observation}
 		jobs := a.GetJobs()
 		wantJobs := ""
 		if tc.status == 200 {
@@ -72,7 +72,7 @@ func TestCryptoJobsObservation(t *testing.T) {
 			t.Fatalf("optional observer changed job response: %q", plain)
 		}
 		s.Close()
-		if jobs != wantJobs || got != tc.want {
+		if got := observation.transport; jobs != wantJobs || got != tc.want {
 			t.Fatalf("jobs %q, observed %q, want %q", jobs, got, tc.want)
 		}
 	}
