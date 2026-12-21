@@ -1,6 +1,7 @@
 package main
 
 import (
+	"encoding/json"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -23,7 +24,7 @@ func TestCryptoInventory(t *testing.T) {
 		return ""
 	}
 	got := cryptoInventory(q, "classical")
-	if got != (CryptoInventory{"supported", "absent", "supported", "supported", "classical"}) {
+	if got != (CryptoInventory{SSHKEX: "supported", SSHKey: "absent", SSHServer: "supported", OpenSSL: "supported", AgentTLS: "classical"}) {
 		t.Fatalf("%+v", got)
 	}
 	if got := cryptoInventory(func(string, ...string) string { return "" }, ""); got != (CryptoInventory{}) {
@@ -63,8 +64,15 @@ func TestCryptoJobsObservation(t *testing.T) {
 		}
 		a := SyswardApi{httpClient: client, jobTLS: &got}
 		jobs := a.GetJobs()
+		wantJobs := ""
+		if tc.status == 200 {
+			wantJobs = "[]"
+		}
+		if plain := (SyswardApi{httpClient: client}).GetJobs(); plain != wantJobs {
+			t.Fatalf("optional observer changed job response: %q", plain)
+		}
 		s.Close()
-		if (tc.status == 200 && jobs != "[]") || got != tc.want {
+		if jobs != wantJobs || got != tc.want {
 			t.Fatalf("jobs %q, observed %q, want %q", jobs, got, tc.want)
 		}
 	}
@@ -73,7 +81,10 @@ func TestCryptoJobsObservation(t *testing.T) {
 func TestCryptoOnWire(t *testing.T) {
 	report := cryptoInventory(func(string, ...string) string { return "private-placeholder" }, "http")
 	data, err := (AgentData{Crypto: &report}).ToJson()
-	if err != nil || strings.Contains(data, "private-placeholder") || !strings.Contains(data, `"crypto_inventory":{`) || !strings.Contains(data, `"agent_tls":"http"`) {
+	var decoded struct {
+		Inventory CryptoInventory `json:"crypto_inventory"`
+	}
+	if err != nil || strings.Contains(data, "private-placeholder") || json.Unmarshal([]byte(data), &decoded) != nil || decoded.Inventory != report || decoded.Inventory.AgentTLS != "http" {
 		t.Fatal("unexpected inventory encoding")
 	}
 }
