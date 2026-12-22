@@ -57,3 +57,33 @@ This observation makes no additional request to the server.
 It does not change the protocol, trust policy, proxy, job handling or update configuration.
 Appliances retain their existing behavior even with self-signed, expired or mismatched certificates.
 Clients that require a valid certificate still reject invalid certificates.
+
+### Hosted Linux TLS pilot
+
+The separate `hosted-tls-pilot` artifact contains Linux binaries for amd64 and arm64.
+The regular agent and its update channel keep their existing connection policy.
+The pilot requires a trusted certificate for `sysward.com` and rejects redirects.
+It can negotiate hybrid or classical key exchange.
+A classical result still requires a trusted certificate.
+
+On Linux amd64, run `./hosted-pilot-amd64 -probe` to test the hosted TLS connection.
+The probe sends a HEAD request without an API key.
+An HTTP 405 response means that the endpoint rejected HEAD.
+The probe tests TLS only. It cannot confirm that an agent can check in.
+
+Use a dedicated, explicitly approved hosted Linux test machine for an authenticated run.
+The machine must already have a unique agent identity and an enrollment at exactly `https://sysward.com`.
+Exclude appliances and machines that share an agent identity.
+Keep the pilot binary outside the installed agent directory.
+Follow the [check-in procedure](https://github.com/sysward/web/blob/master/docs/agent-checkins.md) before and after each change.
+
+1. On the approved machine, run `sha256sum -c SHA256SUMS` in the extracted artifact directory.
+2. Reserve one scheduled run for the pilot. Prevent overlap with the installed agent.
+3. On amd64, run `sudo ./hosted-pilot-amd64 -run-on APPROVED_HOSTNAME` with the approved machine name.
+4. On arm64, use `hosted-pilot-arm64` instead.
+5. Resume the normal schedule after the single run.
+6. Compare the same agent IDs at 5, 10 and 15 minutes. Stop expansion if any ID misses the deadline.
+
+The authenticated run processes normal jobs and sends inventory.
+It skips self-update and leaves cron, the installed binary and the enrollment configuration in place.
+If verification fails, investigate the certificate and trust store. The pilot never retries with verification disabled.
