@@ -56,6 +56,11 @@ func (a *Agent) Startup() {
 }
 
 func (a *Agent) startup(platform string) {
+	a.preparePlatform(platform)
+	config = SyswardConfig{AgentConfig: NewConfig("config.json")}
+}
+
+func (a *Agent) preparePlatform(platform string) {
 	verifyRoot()
 
 	if platform == "darwin" {
@@ -105,15 +110,13 @@ func (a *Agent) startup(platform string) {
 
 	checkPreReqs()
 	logging.LogMsg("pre-reqs verified")
-	configSettings := NewConfig("config.json")
-	config = SyswardConfig{AgentConfig: configSettings}
 }
 
 var DefaultDialer = &net.Dialer{Timeout: 2 * time.Second, KeepAlive: 2 * time.Second}
 
-func GetHttpClient() http.Client {
+func newHTTPClient(policy *tls.Config) http.Client {
 	tr := &http.Transport{
-		TLSClientConfig:     &tls.Config{InsecureSkipVerify: runtime.GOOS != "darwin"},
+		TLSClientConfig:     policy,
 		Dial:                DefaultDialer.Dial,
 		TLSHandshakeTimeout: 2 * time.Second,
 	}
@@ -188,7 +191,7 @@ func UnregisterAgent() error {
 	return nil
 }
 
-func (a *Agent) Run() {
+func (a *Agent) Run() error {
 	var err error
 
 	CheckForUpdate()
@@ -270,6 +273,7 @@ func (a *Agent) Run() {
 		markInventorySent(agentData.InstalledInventory, time.Now())
 	}
 	logging.LogMsg("Agent finished")
+	return err
 }
 
 func (a *Agent) InstallCron() {
@@ -502,7 +506,7 @@ func CheckIfAgentIsRunning() {
 	}
 }
 
-func main() {
+func runStandardAgent() {
 	flag.StringVar(&group, "group", "", "join this group automatically or create it")
 	flag.StringVar(&customHostname, "custom-hostname", "", "set the custom hostname for this machine")
 	flag.StringVar(&hostname, "hostname", "", "set the hostname for this machine")

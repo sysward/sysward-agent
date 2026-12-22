@@ -117,7 +117,7 @@ func TestApplianceCertificateCompatibility(t *testing.T) {
 			client := GetHttpClient()
 			defer client.CloseIdleConnections()
 			transport := client.Transport.(*http.Transport)
-			if transport.TLSClientConfig.InsecureSkipVerify != (runtime.GOOS != "darwin") {
+			if transport.TLSClientConfig.InsecureSkipVerify != (runtime.GOOS != "darwin" && !hostedPilot) {
 				t.Fatal("client trust default changed")
 			}
 			// Simulate the existing Linux transport even on macOS test runners.
