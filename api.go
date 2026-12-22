@@ -22,8 +22,8 @@ type WebApi interface {
 }
 
 type SyswardApi struct {
-	jobTLS     *string
-	httpClient http.Client
+	observation *jobObservation
+	httpClient  http.Client
 }
 
 func (r SyswardApi) CheckIn(agentData AgentData) error {
@@ -64,15 +64,15 @@ func (r SyswardApi) CheckIn(agentData AgentData) error {
 }
 
 func (r SyswardApi) GetJobs() string {
+	if r.observation != nil {
+		*r.observation = jobObservation{}
+	}
 	client := r.httpClient
 	job_url := config.fetchJobUrl(getSystemUID())
 	jreq, err := client.Get(job_url)
 
 	if err == nil {
 		defer jreq.Body.Close()
-		if r.jobTLS != nil && jreq.StatusCode == http.StatusOK && jreq.Request.URL.Host == config.Config().Host {
-			*r.jobTLS = observedTLS(jreq.TLS)
-		}
 	}
 	if err != nil || jreq.StatusCode != 200 {
 		if err != nil {
@@ -90,6 +90,12 @@ func (r SyswardApi) GetJobs() string {
 		return ""
 	}
 
+	if r.observation != nil && jreq.Request != nil && jreq.Request.URL != nil && jreq.Request.URL.Host == config.Config().Host {
+		r.observation.transport = observedTLS(jreq.TLS)
+		if jreq.Request.Response == nil {
+			r.observation.observeCertificate(jreq.Request.URL.Hostname(), jreq.TLS)
+		}
+	}
 	return string(j)
 }
 

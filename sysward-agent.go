@@ -25,7 +25,7 @@ import (
 
 type Agent struct {
 	queryCrypto    func(string, ...string) string
-	jobTLS         string
+	observation    jobObservation
 	runner         Runner
 	fileReader     SystemFileReader
 	fileWriter     SystemFileWriter
@@ -39,7 +39,7 @@ func NewAgent() *Agent {
 		runner:      SyswardRunner{},
 		fileReader:  SyswardFileReader{},
 		fileWriter:  SyswardFileWriter{},
-		api:         SyswardApi{httpClient: GetHttpClient(), jobTLS: &agent.jobTLS},
+		api:         SyswardApi{httpClient: GetHttpClient(), observation: &agent.observation},
 		queryCrypto: localCryptoQuery,
 	}
 	runner = agent.runner
@@ -205,7 +205,7 @@ func (a *Agent) Run() {
 
 	logging.LogMsg("checking jobs - start")
 
-	a.jobTLS = ""
+	a.observation = jobObservation{}
 	jobs := getJobs(config.Config())
 
 	runAllJobs(jobs)
@@ -227,7 +227,8 @@ func (a *Agent) Run() {
 	installedPackages := packageManager.BuildInstalledPackageList()
 	installedInventory := packageManager.BuildInstalledInventory()
 
-	inventory := cryptoInventory(a.queryCrypto, a.jobTLS)
+	inventory := cryptoInventory(a.queryCrypto, a.observation.transport)
+	inventory.CertStatus = a.observation.certificateStatus()
 	agentData := AgentData{
 		Crypto:             &inventory,
 		Packages:           packages,
