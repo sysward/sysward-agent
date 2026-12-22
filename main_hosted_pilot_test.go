@@ -40,6 +40,8 @@ func TestPilotOptIn(t *testing.T) {
 }
 
 func TestPilotVerifiedGroups(t *testing.T) {
+	oldAgent, oldAPI, oldRunner, oldReader, oldWriter := agent, api, runner, fileReader, fileWriter
+	defer func() { agent, api, runner, fileReader, fileWriter = oldAgent, oldAPI, oldRunner, oldReader, oldWriter }()
 	t.Setenv("HTTPS_PROXY", "")
 	for _, tc := range []struct {
 		curve  tls.CurveID
