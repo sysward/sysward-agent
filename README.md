@@ -58,6 +58,26 @@ It does not change the protocol, trust policy, proxy, job handling or update con
 Appliances retain their existing behavior even with self-signed, expired or mismatched certificates.
 Clients that require a valid certificate still reject invalid certificates.
 
+### Optional appliance certificate verification
+
+This candidate adds the boolean `verify_tls` setting to `/opt/sysward/bin/config.json`.
+The released agent can ignore this setting. Confirm the agent version before relying on it.
+
+If you omit the setting or set it to `false`, the agent keeps its existing connection policy.
+An explicit HTTP endpoint still works. HTTP exposes credentials and inventory on the network.
+macOS still validates HTTPS certificates.
+
+To enable verification on a test host, first install the issuing authority in the operating system trust store.
+Use an appliance hostname that matches the certificate.
+Set `protocol` to `https` and add `"verify_tls": true` to the existing JSON object.
+Keep the existing host, API key, and agent identity.
+
+With verification enabled, the agent uses HTTPS even if the saved protocol says HTTP.
+It rejects redirects and certificates that fail validation. It never retries over HTTP.
+The setting does not require a post-quantum key exchange.
+Confirm a new package report, job poll and postback before enabling verification on more agents.
+To restore the previous policy, restore the original configuration.
+
 ### Hosted Linux TLS pilot
 
 The separate `hosted-tls-pilot` artifact contains Linux binaries for amd64 and arm64.

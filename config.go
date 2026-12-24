@@ -9,6 +9,7 @@ import (
 type ConfigSettings struct {
 	Host           string `json:"host"`
 	Protocol       string `json:"protocol"`
+	VerifyTLS      bool   `json:"verify_tls,omitempty"`
 	Interval       string `json:"interval"`
 	ApiKey         string `json:"api_key"`
 	SkipSelfUpdate bool   `json:"skip_self_update,omitempty"`

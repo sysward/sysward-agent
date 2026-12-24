@@ -57,7 +57,18 @@ func (a *Agent) Startup() {
 
 func (a *Agent) startup(platform string) {
 	a.preparePlatform(platform)
-	config = SyswardConfig{AgentConfig: NewConfig("config.json")}
+	a.applyConfig(NewConfig("config.json"))
+}
+
+func (a *Agent) applyConfig(settings ConfigSettings) {
+	if settings.VerifyTLS {
+		settings.Protocol = "https"
+	}
+	config = SyswardConfig{AgentConfig: settings}
+	// NewAgent creates the API client before the agent reads config.json.
+	// The first job request and inventory must use the configured policy too.
+	a.api = SyswardApi{httpClient: GetHttpClient(), observation: &a.observation}
+	api = a.api
 }
 
 func (a *Agent) preparePlatform(platform string) {

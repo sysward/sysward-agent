@@ -1,6 +1,8 @@
 package main
 
 import (
+	"net/http"
+	"net/http/httptest"
 	"testing"
 
 	. "github.com/smartystreets/goconvey/convey"
@@ -92,7 +94,23 @@ func TestJobPostback(t *testing.T) {
 
 }
 
+// runAllJobs pings between jobs. Never inherit another test's endpoint.
+func localJobPing(t *testing.T) {
+	t.Helper()
+	t.Setenv("HTTPS_PROXY", "")
+	saved := config
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/api/v1/ping" {
+			t.Errorf("unexpected path %s", r.URL.Path)
+		}
+		w.WriteHeader(http.StatusNoContent)
+	}))
+	config = SyswardConfig{AgentConfig: ConfigSettings{Host: server.Listener.Addr().String(), Protocol: "http"}}
+	t.Cleanup(func() { server.Close(); config = saved })
+}
+
 func TestRunningAllJobs(t *testing.T) {
+	localJobPing(t)
 	pm := new(MockPackageManager)
 	a := new(MockSyswardApi)
 	f := new(MockReader)

@@ -132,6 +132,7 @@ func TestRestartGoesAfterEverythingElse(t *testing.T) {
 // A batch with upgrades and two restart jobs: the upgrades run first, the
 // system is asked to restart once, and every job is reported.
 func TestABatchRestartsOnceAfterItsUpgrades(t *testing.T) {
+	localJobPing(t)
 	withRebootSeams(t, "linux", "shutdown")
 	oldPM, oldAPI, oldReader := packageManager, api, fileReader
 	t.Cleanup(func() { packageManager, api, fileReader = oldPM, oldAPI, oldReader })
@@ -206,6 +207,7 @@ func TestARestartTheHostDoesNotNeedIsSkipped(t *testing.T) {
 // Two restart jobs in a batch, and the first cannot be scheduled: the second
 // is tried too and is not reported as done on the strength of the first.
 func TestAFailedRestartDoesNotCoverTheNextOne(t *testing.T) {
+	localJobPing(t)
 	withRebootSeams(t, "linux", "shutdown")
 	oldAPI, oldReader := api, fileReader
 	t.Cleanup(func() { api, fileReader = oldAPI, oldReader })
@@ -315,6 +317,7 @@ func TestARestartThatWouldFallAfterItsWindowIsSkipped(t *testing.T) {
 
 // A host is not restarted after an upgrade of the same run failed.
 func TestNoRestartAfterAnUpgradeOfTheSameRunFailed(t *testing.T) {
+	localJobPing(t)
 	withRebootSeams(t, "linux", "shutdown")
 	oldPM, oldAPI, oldReader := packageManager, api, fileReader
 	t.Cleanup(func() { packageManager, api, fileReader = oldPM, oldAPI, oldReader })
