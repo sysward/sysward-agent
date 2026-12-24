@@ -156,13 +156,24 @@ func TestApplianceCertificateCompatibility(t *testing.T) {
 			defer strict.CloseIdleConnections()
 			strict.Transport.(*http.Transport).TLSClientConfig = &tls.Config{RootCAs: roots}
 			a.httpClient = strict
+			registration := a.CheckIn(AgentData{})
 			got := a.GetJobs()
+			a.JobPostBack(Job{JobId: 1})
+			report := a.CheckIn(AgentData{})
 			if mode == "trusted" {
-				if got != "[]" || obs.certificateStatus() != "trusted" {
+				if registration != nil || report != nil || got != "[]" || obs.certificateStatus() != "trusted" {
 					t.Fatal("private CA failed")
 				}
-			} else if got != "" || obs.result != nil || obs.transport != "" || atomic.LoadInt32(&jobs) != 1 {
-				t.Fatal("strict client accepted invalid peer or reused an earlier observation")
+				if atomic.LoadInt32(&jobs) != 2 || atomic.LoadInt32(&posts) != 2 || atomic.LoadInt32(&checkins) != 4 {
+					t.Fatal("incomplete agent cycle with trusted private CA")
+				}
+			} else {
+				if registration == nil || report == nil || got != "" || obs.result != nil || obs.transport != "" {
+					t.Fatal("strict client accepted invalid peer or reused an earlier observation")
+				}
+				if atomic.LoadInt32(&jobs) != 1 || atomic.LoadInt32(&posts) != 1 || atomic.LoadInt32(&checkins) != 2 {
+					t.Fatal("strict client delivered a request after certificate failure")
+				}
 			}
 		})
 	}
