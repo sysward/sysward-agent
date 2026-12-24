@@ -12,6 +12,18 @@ import (
 	. "github.com/smartystreets/goconvey/convey"
 )
 
+// Job requests must not rely on a previous agent cycle leaving its mock
+// reader installed, or fall back to the UID of the machine running the tests.
+func useTestUID(t *testing.T) {
+	t.Helper()
+	previous := fileReader
+	t.Cleanup(func() { fileReader = previous })
+	reader := new(MockReader)
+	reader.On("FileExists", "/opt/sysward/bin/uid").Return(true)
+	reader.On("ReadFile", "/opt/sysward/bin/uid").Return([]byte("uid123"), nil)
+	fileReader = reader
+}
+
 func TestCheckIn(t *testing.T) {
 	expected := `{"packages":null,"system_updates":{"regular":0,"security":0},"operating_system":{"name":"","uid":"","version":"","interfaces":null,"hostname":"","cpu_information":{"name":"","count":0},"memory_information":{"total":""}},"sources":null,"installed_packages":null,"group":"","custom_hostname":"","hostname":"","reboot_required":false}`
 	Convey("Checking in via the API", t, func(ctx C) {
@@ -33,6 +45,7 @@ func TestCheckIn(t *testing.T) {
 }
 
 func TestApiJobFailure(t *testing.T) {
+	useTestUID(t)
 	Convey("Job failure should send the job data to the server", t, func() {
 		postedBody := ""
 		handler := func(w http.ResponseWriter, r *http.Request) {
@@ -55,6 +68,7 @@ func TestApiJobFailure(t *testing.T) {
 }
 
 func TestApiJobPostBack(t *testing.T) {
+	useTestUID(t)
 	Convey("Accepting a job post back", t, func() {
 		postedBody := ""
 		handler := func(w http.ResponseWriter, r *http.Request) {
@@ -77,6 +91,7 @@ func TestApiJobPostBack(t *testing.T) {
 }
 
 func TestApiCheckIn(t *testing.T) {
+	useTestUID(t)
 	Convey("Geting a succesful a list of jobs", t, func() {
 		handler := func(w http.ResponseWriter, r *http.Request) {
 			w.Header().Set("Content-Type", "application/json")
@@ -134,6 +149,7 @@ func TestApiCheckIn(t *testing.T) {
 // A report that cannot be delivered is logged, and the run goes on: for a
 // restart the system has already been told to go down.
 func TestAJobReportThatCannotBeDeliveredDoesNotStopTheRun(t *testing.T) {
+	useTestUID(t)
 	oldAPI, oldConfig := api, config
 	defer func() { api, config = oldAPI, oldConfig }()
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {}))
@@ -163,6 +179,7 @@ func TestARequestErrorIsLoggedWithoutItsAddress(t *testing.T) {
 }
 
 func TestApiJobSkipped(t *testing.T) {
+	useTestUID(t)
 	oldAPI, oldConfig := api, config
 	defer func() { api, config = oldAPI, oldConfig }()
 	posted := ""

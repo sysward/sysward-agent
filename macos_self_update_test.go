@@ -199,15 +199,14 @@ func buildVersionProbe(t *testing.T, version int64) string {
 	require.NoError(t, os.WriteFile(source, []byte(program), 0600))
 	binary := filepath.Join(dir, "probe")
 	build := exec.Command("go", "build", "-o", binary, source)
-	build.Env = append(os.Environ(), "GOOS=darwin", "GOARCH="+runtime.GOARCH, "CGO_ENABLED=0")
+	build.Env = append(os.Environ(), "GOOS="+runtime.GOOS, "GOARCH="+runtime.GOARCH, "CGO_ENABLED=0")
 	out, err := build.CombinedOutput()
 	require.NoError(t, err, string(out))
 	return binary
 }
 
 // verifyMacOSAgent is what the updater and installer run on a downloaded agent.
-// Every other test injects its own verify, so this is the one that pins the real
-// thing: the version is checked, and on Apple Silicon a binary without a valid
+// This test checks the version. On Apple Silicon a binary without a valid
 // code signature is refused (the kernel would not run it for the customer).
 func TestVerifyMacOSAgentChecksVersionAndSignature(t *testing.T) {
 	if runtime.GOOS != "darwin" {

@@ -1,10 +1,18 @@
 package main
 
 import (
+	"bytes"
+	"crypto/sha256"
+	"errors"
+	"fmt"
 	"io"
 	"io/ioutil"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"runtime"
+	"sync/atomic"
 	"testing"
 
 	. "github.com/smartystreets/goconvey/convey"
@@ -122,30 +130,125 @@ func TestIfAgentIsRunning(t *testing.T) {
 }
 
 func TestAgentRun(t *testing.T) {
-	// Run() calls CheckForUpdate, which fetches updates.sysward.com and then
-	// shells out to uname via the mock runner; skip it so the test is hermetic.
-	t.Setenv("SKIP_UPDATES", "true")
+	testAgentCycle(t, "", nil, "", nil)
+}
+
+func TestSelfUpdateKeepsCheckIn(t *testing.T) {
+	if testing.Short() {
+		t.Skip("builds a version probe")
+	}
+	current := CurrentVersion()
+	probe, err := os.ReadFile(buildVersionProbe(t, current+1))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		name, platform string
+		version        int64
+		archErr        error
+	}{
+		{"linux", "linux", current + 1, nil},
+		{"freebsd", "freebsd", current + 1, nil},
+		{"openbsd", "openbsd", current + 1, nil},
+		{"macos", "darwin", current + 1, nil},
+		{"wrong-version", "linux", current + 2, nil},
+		{"architecture-failure", "linux", current + 1, errors.New("uname failed")},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if tc.platform == "darwin" && runtime.GOOS != "darwin" {
+				t.Skip("needs the macOS signature verifier")
+			}
+			dest := filepath.Join(t.TempDir(), "sysward")
+			old := []byte("original")
+			if err := os.WriteFile(dest, old, 0700); err != nil {
+				t.Fatal(err)
+			}
+			manifest, binary := "/version", "/sysward_x86_64"
+			body := fmt.Sprint(tc.version)
+			switch tc.platform {
+			case "darwin":
+				manifest = "/macos-" + runtime.GOARCH + ".release"
+				binary = fmt.Sprintf("/macos-%s/%d/sysward", runtime.GOARCH, tc.version)
+				body += fmt.Sprintf(" %x", sha256.Sum256(probe))
+			case "freebsd", "openbsd":
+				binary = "/sysward_" + tc.platform + "_" + runtime.GOARCH
+			}
+			var requests int32
+			releases := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				atomic.AddInt32(&requests, 1)
+				switch r.URL.Path {
+				case manifest:
+					io.WriteString(w, body)
+				case binary:
+					w.Write(probe)
+				default:
+					t.Errorf("unexpected release path %s", r.URL.Path)
+					http.NotFound(w, r)
+				}
+			}))
+			defer releases.Close()
+			testAgentCycle(t, tc.platform, releases, dest, tc.archErr)
+			want, calls := probe, int32(2)
+			if tc.version != current+1 || tc.archErr != nil {
+				want = old
+			}
+			if tc.archErr != nil {
+				calls = 1
+			}
+			if got, err := os.ReadFile(dest); err != nil || !bytes.Equal(got, want) {
+				t.Fatalf("unexpected installed file after update: %v", err)
+			}
+			if atomic.LoadInt32(&requests) != calls || CurrentVersion() != current {
+				t.Fatal("unexpected update retry or running version change")
+			}
+		})
+	}
+}
+
+func testAgentCycle(t *testing.T, platform string, releases *httptest.Server, dest string, archErr error) {
+	t.Helper()
+	previousConfig, previousRunner, previousReader, previousPM, previousLinux := config, runner, fileReader, packageManager, agent.linux
+	defer func() {
+		config, runner, fileReader, packageManager, agent.linux = previousConfig, previousRunner, previousReader, previousPM, previousLinux
+	}()
+	t.Setenv("SKIP_UPDATES", fmt.Sprint(releases == nil))
 	// Run() pings the API; point it at a local server so the test neither
 	// depends on config set by an earlier test nor dials config.json's host.
 	t.Setenv("HTTPS_PROXY", "")
-	checkedIn := make(chan string, 1)
+	checkedIn := make(chan string, 2)
+	var jobs, reports int32
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
+		case "/api/v1/ping":
+			if r.PostFormValue("version") != Version {
+				t.Error("ping reported the wrong running version")
+			}
 		case "/api/v1/jobs":
+			atomic.AddInt32(&jobs, 1)
 			io.WriteString(w, "[]")
 		case "/api/v1/agent":
+			atomic.AddInt32(&reports, 1)
 			body, err := io.ReadAll(r.Body)
 			if err != nil {
 				t.Error(err)
 			}
-			checkedIn <- string(body)
+			select {
+			case checkedIn <- string(body):
+			default:
+				t.Error("extra check-in")
+			}
 		}
 	}))
 	defer server.Close()
-	config = SyswardConfig{AgentConfig: ConfigSettings{Host: server.Listener.Addr().String(), Protocol: "http", ApiKey: "test"}}
+	settings := ConfigSettings{Host: server.Listener.Addr().String(), Protocol: "http", ApiKey: "test"}
+	if releases != nil {
+		settings.ReleaseURL = releases.URL
+	}
+	config = SyswardConfig{AgentConfig: settings}
 	// rebootRequired() reads /var/run/reboot-required only on debian.
 	agent.linux = "debian"
 	r := new(MockRunner)
+	r.On("Run", "uname", []string{"-m"}).Return("x86_64", archErr).Maybe()
 	r.On("Run", "whoami", []string{}).Return("root", nil)
 	r.On("Run", "lsb_release", []string{"-d"}).Return("Description:    Ubuntu 14.04 LTS", nil)
 	r.On("Run", "grep", []string{"MemTotal", "/proc/meminfo"}).Return("MemTotal:        1017764 kB", nil)
@@ -225,7 +328,13 @@ UBUNTU_CODENAME=focal
 			return ""
 		}}
 		api = SyswardApi{httpClient: *server.Client(), observation: &agent.observation}
-		agent.Run()
+		if releases == nil {
+			agent.Run()
+		} else {
+			agent.run(platform, releases.Client(), dest)
+		}
+		So(atomic.LoadInt32(&jobs), ShouldEqual, 1)
+		So(atomic.LoadInt32(&reports), ShouldEqual, 1)
 		select {
 		case got := <-checkedIn:
 			So(got, ShouldEqual, want)

@@ -3,6 +3,18 @@
 For more information please visit https://sysward.com/
 
 
+## Check-ins during a self-update
+
+On Linux, FreeBSD, OpenBSD and macOS, the running agent finishes its normal cycle after replacing the executable.
+It polls for jobs once and sends one report.
+Its pings identify the version that started the cycle.
+The next scheduled run starts the new version.
+If the agent cannot determine the architecture or install the update, it continues with the existing version.
+
+Older agents can still skip one report when they install this change.
+The new behavior starts with the next self-update.
+Compare the same active agent IDs before each release and for 15 minutes after publication.
+
 ## Alpine Linux, FreeBSD and OpenBSD
 
 Select the operating system on the SysWard dashboard's **Install agent** page to get the installation command. The Alpine agent uses the static Linux binary. FreeBSD and OpenBSD builds are available for amd64 and arm64 when published to the release server.
