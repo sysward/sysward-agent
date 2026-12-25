@@ -12,15 +12,49 @@ import time
 
 WINDOW = 900
 IDENTITY = re.compile(r"[0-9a-f]{64}")
-QUERY = """
+# Check effective permissions in the same connection as the snapshot. Use
+# psql's conditional so a rejected session never submits the report query.
+QUERY = r"""
 BEGIN READ ONLY;
 SET LOCAL statement_timeout = '10s';
 SET LOCAL search_path = pg_catalog;
+SELECT EXISTS (
+    SELECT FROM pg_roles r
+    WHERE r.rolname = 'sysward_release_reader'
+      AND current_user = r.rolname AND session_user = r.rolname
+      AND NOT (r.rolsuper OR r.rolcreatedb OR r.rolcreaterole OR r.rolreplication OR r.rolbypassrls)
+      AND NOT EXISTS (SELECT FROM pg_auth_members WHERE member = r.oid)
+      AND NOT has_database_privilege(current_database(), 'CREATE')
+      AND NOT has_schema_privilege('sysward_release', 'CREATE')
+      AND NOT EXISTS (
+          SELECT FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
+          WHERE n.nspname !~ '^pg_' AND n.nspname <> 'information_schema'
+            AND c.relkind IN ('r', 'p', 'v', 'm', 'f', 'S')
+            AND CASE
+                WHEN c.relkind = 'S' THEN has_sequence_privilege(c.oid, 'SELECT,UPDATE,USAGE')
+                ELSE c.relowner = r.oid
+                  OR has_table_privilege(c.oid, CASE WHEN current_setting('server_version_num')::int >= 170000
+                      THEN 'DELETE,TRUNCATE,TRIGGER,MAINTAIN' ELSE 'DELETE,TRUNCATE,TRIGGER' END)
+                  OR has_any_column_privilege(c.oid, 'INSERT,UPDATE,REFERENCES,SELECT WITH GRANT OPTION')
+                  OR (c.oid <> 'sysward_release.active_agents'::regclass
+                      AND has_any_column_privilege(c.oid, 'SELECT'))
+            END
+      )
+) AS restricted
+\gset
+\if :restricted
 SELECT json_build_object('at', extract(epoch FROM now()),
                          'reports', coalesce(json_object_agg(identity, reported), '{}'::json))
 FROM sysward_release.active_agents;
+\else
+SELECT 'denied';
+\endif
 COMMIT;
 """
+
+
+class ReaderPrivilegeError(ValueError):
+    pass
 
 
 def snapshot(reader):
@@ -39,6 +73,8 @@ def snapshot(reader):
         options = "sslmode=verify-full ssl_min_protocol_version=TLSv1.2 gssencmode=disable"
         result = subprocess.run(["psql", "-XAtqw", "-v", "ON_ERROR_STOP=1", "-d", options], input=QUERY,
                                 env=env, text=True, check=True, capture_output=True, timeout=25)
+    if result.stdout.strip() == "denied":
+        raise ReaderPrivilegeError("Unexpected reader privileges")
     return validate(json.loads(result.stdout))
 
 
@@ -143,5 +179,7 @@ if __name__ == "__main__":
     try:
         if not main(sys.argv[1:]):
             sys.exit("Production agents missing. Stop further releases and investigate.")
+    except ReaderPrivilegeError:
+        sys.exit("The release reader has extra privileges. Review the login and grants before publication.")
     except (KeyError, TypeError, ValueError, OSError, subprocess.SubprocessError):
         sys.exit("Cannot establish production check-in continuity. Inspect the reader and baseline.")

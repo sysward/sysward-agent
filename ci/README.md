@@ -24,6 +24,17 @@ Keep the web application credentials and cluster credentials out of the agent re
 5. Make sure that the login can read only the release view among application objects.
 6. Restrict the GitHub environment `unix-agent-release` to the protected `master` branch.
 
+Before each snapshot, the client tests the login permissions in the same database session.
+It rejects administrative roles, role memberships, database creation rights and permission to create objects in the release schema.
+It rejects access to other application tables, views and sequences.
+This includes column grants and grants to `PUBLIC`.
+The login must not change the release view or grant its read access to another user.
+
+If the client reports extra privileges, ask the database owner to review the grants.
+Do not change shared grants without assessing the effect on other clients.
+Review access to functions and other databases separately.
+The automated test covers only the current database and does not evaluate functions.
+
 The view returns one fingerprint and one UTC receipt time per active agent.
 It includes reports from the last 15 minutes and excludes deleted records and future times.
 The fingerprint covers both the organization and the agent ID.

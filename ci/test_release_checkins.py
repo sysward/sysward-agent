@@ -181,11 +181,15 @@ class DatabaseTest(unittest.TestCase):
                         (11,1,now(),now()), (12,1,null,now()-interval '16 minutes'),
                         (13,1,null,null), (14,1,null,now()+interval '1 hour');
                 """
-                run("psql", "-Xq", "-v", "ON_ERROR_STOP=1", "-U", "postgres", "-d", "postgres",
-                    "-h", temp, "-p", port, sql=sql + (ROOT/"ci/checkin_view.sql").read_text())
+                def admin(statement):
+                    return run("psql", "-XAtq", "-v", "ON_ERROR_STOP=1", "-U", "postgres", "-d", "postgres",
+                               "-h", temp, "-p", port, sql=statement)
+
+                admin(sql + (ROOT/"ci/checkin_view.sql").read_text())
                 reader = dict(host="127.0.0.1", database="postgres", port=port, password=password,
                               ca=(root/"db/server.crt").read_text())
                 self.assertEqual(set(guard.snapshot(reader)["reports"]), {A, C})
+                self.assert_restricted_preflight(admin, reader)
                 with patch.object(guard, "QUERY", "SELECT * FROM public.agents"):
                     with self.assertRaises(subprocess.CalledProcessError):
                         guard.snapshot(reader)
@@ -193,3 +197,53 @@ class DatabaseTest(unittest.TestCase):
                     guard.snapshot(dict(reader, host="localhost"))
             finally:
                 run("pg_ctl", "-D", "db", "-m", "fast", "-w", "stop")
+
+    def assert_restricted_preflight(self, admin, reader):
+        admin("CREATE ROLE unused_role; CREATE TABLE unrelated (id int); CREATE SEQUENCE other_seq;")
+        role = "sysward_release_reader"
+        view = "sysward_release.active_agents"
+
+        def preflight():
+            secret = json.dumps(dict(reader, required=[A, C]))
+            result = subprocess.run([sys.executable, "-I", str(ROOT/"ci/release_checkins.py"), "preflight"],
+                                    env=dict(os.environ, CHECKIN_READER=secret),
+                                    text=True, capture_output=True, timeout=10)
+            for value in (reader["password"], A, C):
+                self.assertNotIn(value, result.stdout + result.stderr)
+            return result
+
+        self.assertEqual(preflight().returncode, 0)
+        # Without view access, a premature report query would fail with a SQL error.
+        admin(f"REVOKE SELECT ON {view} FROM {role}; GRANT SELECT ON agents TO {role};")
+        rejected = preflight()
+        self.assertNotEqual(rejected.returncode, 0)
+        self.assertIn("extra privileges", rejected.stderr)
+        self.assertNotIn("Production baseline", rejected.stdout)
+        admin(f"GRANT SELECT ON {view} TO {role}; REVOKE SELECT ON agents FROM {role};")
+        grants = [
+            (f"GRANT SELECT ON agents TO {role}", f"REVOKE SELECT ON agents FROM {role}"),
+            (f"GRANT SELECT (id) ON agents TO {role}", f"REVOKE SELECT (id) ON agents FROM {role}"),
+            ("GRANT UPDATE (id) ON unrelated TO PUBLIC", "REVOKE UPDATE (id) ON unrelated FROM PUBLIC"),
+            (f"GRANT DELETE ON unrelated TO {role}", f"REVOKE DELETE ON unrelated FROM {role}"),
+            (f"GRANT USAGE ON other_seq TO {role}", f"REVOKE USAGE ON other_seq FROM {role}"),
+            (f"GRANT UPDATE ON {view} TO {role}", f"REVOKE UPDATE ON {view} FROM {role}"),
+            (f"GRANT SELECT ON {view} TO {role} WITH GRANT OPTION",
+             f"REVOKE GRANT OPTION FOR SELECT ON {view} FROM {role}"),
+            (f"GRANT CREATE ON SCHEMA sysward_release TO {role}",
+             f"REVOKE CREATE ON SCHEMA sysward_release FROM {role}"),
+            (f"GRANT unused_role TO {role}", f"REVOKE unused_role FROM {role}"),
+            (f"ALTER ROLE {role} BYPASSRLS", f"ALTER ROLE {role} NOBYPASSRLS"),
+            (f"ALTER ROLE {role} CREATEDB", f"ALTER ROLE {role} NOCREATEDB"),
+        ]
+        if int(admin("SHOW server_version_num")) >= 170000:
+            grants.append((f"GRANT MAINTAIN ON agents TO {role}", f"REVOKE MAINTAIN ON agents FROM {role}"))
+        for grant, revoke in grants:
+            with self.subTest(grant=grant):
+                admin(grant)
+                try:
+                    with self.assertRaises(guard.ReaderPrivilegeError):
+                        guard.snapshot(reader)
+                finally:
+                    admin(revoke)
+        self.assertEqual(set(guard.snapshot(reader)["reports"]), {A, C})
+        self.assertEqual(preflight().returncode, 0)
