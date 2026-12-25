@@ -321,7 +321,7 @@ UBUNTU_CODENAME=focal
 
 	if settings.VerifyTLS {
 		agentData.Crypto.CertStatus = "trusted"
-		agentData.Crypto.AgentTLS = "hybrid"
+		agentData.Crypto.AgentTLS = verifiedUpdateGroup
 	}
 	want, err := agentData.ToJson()
 	if err != nil {

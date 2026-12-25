@@ -66,8 +66,15 @@ jobs:
           go-version: 1.22
       - name: Build
         run: make build_agent
-      - name: Test
-        run: SKIP_UPDATES=true go test -v ./...
+      - name: Test on the release toolchain
+        shell: bash
+        env:
+          SKIP_UPDATES: "true"
+        run: |
+          log="$RUNNER_TEMP/release-tests.log"
+          go test -count=1 -v ./... | tee "$log"
+          grep -Fq -- "--- PASS: TestVerifiedApplianceUpdate (" "$log"
+          grep -Fq -- "--- PASS: TestSelfUpdateKeepsCheckIn/linux (" "$log"
       - name: Validate release binaries and prepare macOS manifests
         id: bundle
         shell: bash

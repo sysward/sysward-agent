@@ -1,4 +1,4 @@
-//go:build linux && go1.26 && !hostedpilot
+//go:build linux && go1.22 && !hostedpilot
 
 package main
 
