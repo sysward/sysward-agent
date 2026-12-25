@@ -96,14 +96,27 @@ def record(message):
             print(message + "\n", file=summary)
 
 
-def before(path, reader):
+class ReleaseReferenceError(ValueError):
+    pass
+
+
+def identities(keys):
+    if (not isinstance(keys, list) or not keys
+            or any(not isinstance(key, str) or not IDENTITY.fullmatch(key) for key in keys)
+            or len(keys) != len(set(keys))):
+        raise ReleaseReferenceError("Invalid production reference")
+    return set(keys)
+
+
+def before(path, reader, reference=None):
+    required = identities(reader["required"])
+    if reference is not None and required != identities(json.loads(reference.read_bytes())):
+        raise ReleaseReferenceError("The configured agents differ from the reviewed reference")
     data = snapshot(reader)
     reports = data["reports"]
-    required = reader["required"]
-    if not isinstance(required, list) or not all(IDENTITY.fullmatch(key) for key in required):
-        raise ValueError("Invalid prior identities")
-    missing = set(required).difference(reports)
-    record(f"Production baseline | active = {len(reports)} | prior missing = {len(missing)}")
+    missing = required.difference(reports)
+    record(f"Production baseline | active = {len(reports)} | required = {len(required)}"
+           f" | prior missing = {len(missing)}")
     if missing or not reports:
         return False
     if path is None:
@@ -160,8 +173,10 @@ def main(args):
             json.dump(keys, output)
         record(f"Prior production identities = {len(keys)}")
         return True
-    if args == ["preflight"]:
-        return before(None, json.loads(os.environ.pop("CHECKIN_READER")))
+    if args[:1] == ["preflight"]:
+        if len(args) != 2:
+            raise ReleaseReferenceError("Supply the reviewed reference file")
+        return before(None, json.loads(os.environ.pop("CHECKIN_READER")), Path(args[1]))
     if args not in (["before"], ["after"]):
         raise ValueError("Invalid command")
     phase = args[0]
@@ -179,6 +194,8 @@ if __name__ == "__main__":
     try:
         if not main(sys.argv[1:]):
             sys.exit("Production agents missing. Stop further releases and investigate.")
+    except ReleaseReferenceError:
+        sys.exit("The Unix reader needs the same nonempty list of agents as the reviewed production reference.")
     except ReaderPrivilegeError:
         sys.exit("The release reader has extra privileges. Review the login and grants before publication.")
     except (KeyError, TypeError, ValueError, OSError, subprocess.SubprocessError):

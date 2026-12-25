@@ -80,17 +80,23 @@ Use the following fields.
 | `database` | Production database name |
 | `password` | Password for the restricted login |
 | `ca` | PEM text of the trusted issuer bundle |
-| `required` | Array from the reviewed file, or an empty array when no prior requirements remain |
+| `required` | Nonempty array of unique fingerprints from the reviewed file |
 
 On the trusted runner, load the same JSON into `CHECKIN_READER` through the credential manager.
 Do not print the secret or put it on the command line.
+Set `reference` to the private file that the web operator compared with the original snapshots.
+Keep this file independent of the reader configuration.
 Before merging the workflow, run the preflight.
 
 ```sh
-python3 -I ci/release_checkins.py preflight
+python3 -I ci/release_checkins.py preflight "${reference:?}"
 ```
 
 The preflight runs no uploads and writes no baseline.
+Before connecting, it compares the configured identities with the reviewed file.
+A missing, extra or substituted fingerprint stops the preflight.
+Repeat this step after each change to the reader configuration.
+The deployment uses the configured list and rejects an empty list or duplicate fingerprints.
 An unreadable view, an empty active set or a missing required agent stops publication.
 The deployment captures a new baseline even after a successful preflight.
 The baseline includes every active agent, including any new arrivals.

@@ -55,6 +55,8 @@ class GuardTest(unittest.TestCase):
         directory = tempfile.TemporaryDirectory()
         self.addCleanup(directory.cleanup)
         self.base = Path(directory.name) / "checkins-12-3.json"
+        self.reference = self.base.parent / "reviewed.json"
+        self.reference.write_text(json.dumps([A]))
         self.reader = {"required": [A]}
         env = patch.dict(os.environ, RUNNER_TEMP=directory.name, GITHUB_RUN_ID="12",
                          GITHUB_RUN_ATTEMPT="3", GITHUB_STEP_SUMMARY="")
@@ -72,7 +74,7 @@ class GuardTest(unittest.TestCase):
         with patch.dict(os.environ, CHECKIN_READER=json.dumps(self.reader)), \
                 patch.object(guard, "snapshot", side_effect=rows), \
                 patch.object(guard.time, "sleep") as wait:
-            result = guard.main([phase])
+            result = guard.main([phase, str(self.reference)] if phase == "preflight" else [phase])
             if phase == "after":
                 self.assertEqual(wait.call_count, 3)
                 self.assertFalse(self.base.exists())
@@ -82,6 +84,34 @@ class GuardTest(unittest.TestCase):
         self.assertTrue(self.run_phase("preflight", [sample(1100, A, B)]))
         self.assertFalse(self.run_phase("preflight", [sample(1100, B, C)]))
         self.assertFalse(self.base.exists())
+
+    def test_before_rejects_empty_duplicate_and_malformed_references_before_database_access(self):
+        for keys in ([], [A, A], [A, None], [A, ""], [A.upper()], {}, None):
+            self.reader["required"] = keys
+            with self.subTest(keys=keys), self.assertRaises(ValueError):
+                self.run_phase("before", [])
+            self.assertFalse(self.base.exists())
+
+    def test_preflight_requires_an_independent_matching_reference(self):
+        self.reference.write_text(json.dumps([A, B]))
+        for keys in ([A], [A, C], [A, B, C], [A, B, B], []):
+            self.reader["required"] = keys
+            with self.subTest(keys=keys), self.assertRaisesRegex(ValueError, "reference"):
+                self.run_phase("preflight", [])
+        self.reader["required"] = [B, A]
+        self.assertTrue(self.run_phase("preflight", [sample(1100, A, B, C)]))
+        self.assertFalse(self.run_phase("preflight", [sample(1100, A, C)]))
+        self.reference.write_text(json.dumps([A, B, B]))
+        with self.assertRaises(ValueError):
+            self.run_phase("preflight", [])
+        with self.assertRaises(ValueError):
+            guard.main(["preflight"])
+        self.assertFalse(self.base.exists())
+
+    def test_after_uses_the_original_baseline_if_the_reference_changes(self):
+        self.begin()
+        self.reader["required"] = []
+        self.assertFalse(self.run_phase("after", [sample(t, A, C) for t in (1200, 1500, 1800, 2100)]))
 
     def begin(self):
         self.assertTrue(self.run_phase("before", [sample(1100, A, B)]))
@@ -140,7 +170,7 @@ class GuardTest(unittest.TestCase):
                 guard.references(sources)
 
     def test_secret_and_database_errors_are_not_printed(self):
-        reader = dict(host="invalid.invalid", database="test", password="private-test", ca="bad", required=[])
+        reader = dict(host="invalid.invalid", database="test", password="private-test", ca="bad", required=[A])
         for secret in ("", json.dumps(reader)):
             proc = subprocess.run([sys.executable, "-I", str(ROOT/"ci/release_checkins.py"), "before"],
                                   capture_output=True, text=True, timeout=10,
@@ -203,9 +233,14 @@ class DatabaseTest(unittest.TestCase):
         role = "sysward_release_reader"
         view = "sysward_release.active_agents"
 
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        reference = Path(directory.name) / "reviewed.json"
+        reference.write_text(json.dumps([C, A]))
+
         def preflight():
             secret = json.dumps(dict(reader, required=[A, C]))
-            result = subprocess.run([sys.executable, "-I", str(ROOT/"ci/release_checkins.py"), "preflight"],
+            result = subprocess.run([sys.executable, "-I", str(ROOT/"ci/release_checkins.py"), "preflight", str(reference)],
                                     env=dict(os.environ, CHECKIN_READER=secret),
                                     text=True, capture_output=True, timeout=10)
             for value in (reader["password"], A, C):
