@@ -10,6 +10,17 @@ A ping, an inventory sent during publication or another agent cannot replace tha
 A failed comparison stops the workflow.
 It cannot undo an upload or a download that already occurred.
 
+## Verify the release files
+
+The build assigns one version to all 12 Unix binaries.
+It compares the Go metadata for each platform with its target and version.
+It also creates both macOS manifests and a checksum list for all release files.
+
+Before the production snapshot, the deploy job compares the downloaded list with the digest from the build job.
+It then compares each file with its checksum.
+This detects missing or changed files during transfer.
+It does not provide a publisher signature to clients.
+
 ## Prepare the reader before the first release
 
 Use a trusted release runner with Python 3.8 or later and a current PostgreSQL client.
@@ -95,7 +106,7 @@ Use a non-root account with PostgreSQL server tools, OpenSSL and Python on the p
 Run the tests from the repository root.
 
 ```sh
-TEST_CHECKIN_POSTGRES=1 python3 -B -m unittest discover -s ci -p 'test_release_checkins.py'
+TEST_CHECKIN_POSTGRES=1 python3 -B -m unittest discover -s ci -p 'test_release_*.py'
 ```
 
 The database test starts a temporary PostgreSQL instance on loopback.
