@@ -90,6 +90,11 @@ The setting does not require a post-quantum key exchange.
 Confirm a new package report, job poll and postback before enabling verification on more agents.
 To restore the previous policy, restore the original configuration.
 
+### Unix release checks
+
+Before merging a release, follow the [production reader setup and preflight](ci/README.md).
+The candidate workflow compares active agents before and after every publication attempt.
+
 ### Test appliance connections through a proxy
 
 From the agent repository, use Go 1.26.12 to run the isolated tests.

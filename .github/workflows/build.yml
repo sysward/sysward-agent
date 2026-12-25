@@ -28,6 +28,11 @@ jobs:
       - uses: actions/setup-go@v5
         with:
           go-version: '1.26.12'
+      - name: Test production check-in comparisons with synthetic reports
+        run: |
+          postgres_bin=$(pg_config --bindir)
+          export PATH="$postgres_bin:$PATH"
+          TEST_CHECKIN_POSTGRES=1 python3 -B -m unittest discover -s ci -p 'test_release_checkins.py'
       - name: Test verified and legacy appliance connections
         shell: bash
         run: |
@@ -73,6 +78,7 @@ jobs:
           name: sysward-release
           if-no-files-found: error
           path: |
+            ci/release_checkins.py
             trex.py
             version
             sysward
@@ -165,6 +171,7 @@ jobs:
 
   deploy:
     needs: [test, appliance-tls]
+    environment: unix-agent-release
     runs-on: self-hosted
     if: github.ref == 'refs/heads/master'
     concurrency:
@@ -173,6 +180,11 @@ jobs:
       - uses: actions/download-artifact@v4
         with:
           name: sysward-release
+      - name: Capture active production agents
+        id: baseline
+        env:
+          CHECKIN_READER: ${{ secrets.UNIX_RELEASE_CHECKIN_READER }}
+        run: python3 -I ci/release_checkins.py before
       - run: aws s3 cp trex.py s3://updates.sysward.com/
       - run: aws s3 cp sysward s3://updates.sysward.com/
       - run: aws s3 cp sysward_x86_64 s3://updates.sysward.com/
@@ -197,3 +209,8 @@ jobs:
           aws s3 cp macos-amd64.release s3://updates.sysward.com/macos-amd64.release --cache-control 'no-cache'
       - run: aws s3 cp version s3://updates.sysward.com/
       - run: aws cloudfront create-invalidation --distribution-id EXAQZU7A32C2T --paths='/*'
+      - name: Compare production reports after publication attempts
+        if: always() && steps.baseline.outcome == 'success'
+        env:
+          CHECKIN_READER: ${{ secrets.UNIX_RELEASE_CHECKIN_READER }}
+        run: python3 -I ci/release_checkins.py after
