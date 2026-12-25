@@ -33,7 +33,9 @@ jobs:
         run: |
           set -eo pipefail
           log="$RUNNER_TEMP/appliance-tls.log"
-          go test -race -count=1 -v -run '^Test(VerifiedApplianceProxy|Appliance)' . | tee "$log"
+          go test -race -count=1 -v -run '^Test(VerifiedAppliance|Appliance|SelfUpdateKeepsCheckIn)' . | tee "$log"
+          grep -Fq -- "--- PASS: TestVerifiedApplianceUpdate (" "$log"
+          grep -Fq -- "--- PASS: TestSelfUpdateKeepsCheckIn/linux (" "$log"
           for scenario in hybrid classical tls12 untrusted expired wrong-name no-cert proxy-denied; do
             grep -Fq -- "--- PASS: TestVerifiedApplianceProxy/$scenario (" "$log"
           done

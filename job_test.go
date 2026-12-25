@@ -157,13 +157,16 @@ func TestRunningAllJobs(t *testing.T) {
 }
 
 func TestGettingJobs(t *testing.T) {
+	oldAPI := api
+	t.Cleanup(func() { api = oldAPI })
+	settings := ConfigSettings{Protocol: "https", Host: "test.invalid"}
 
 	Convey("Given I have a valid configuration", t, func() {
 		Convey("There are jobs", func() {
 			a := new(MockSyswardApi)
 			a.On("GetJobs").Return(`[{"job_id":275,"job_type":"upgrade-package","package_name":"apt"}]`)
 			api = a
-			jobs := getJobs(config.Config())
+			jobs := getJobs(settings)
 			So(jobs[0].JobId, ShouldEqual, 275)
 			a.Mock.AssertExpectations(t)
 		})
@@ -172,7 +175,7 @@ func TestGettingJobs(t *testing.T) {
 			a := new(MockSyswardApi)
 			a.On("GetJobs").Return(`[]`)
 			api = a
-			jobs := getJobs(config.Config())
+			jobs := getJobs(settings)
 			So(jobs, ShouldBeEmpty)
 			a.Mock.AssertExpectations(t)
 		})
@@ -182,7 +185,7 @@ func TestGettingJobs(t *testing.T) {
 			a := new(MockSyswardApi)
 			a.On("GetJobs").Return(`as0d919{}`)
 			api = a
-			So(func() { getJobs(config.Config()) }, ShouldPanic)
+			So(func() { getJobs(settings) }, ShouldPanic)
 			a.Mock.AssertExpectations(t)
 		})
 	})
