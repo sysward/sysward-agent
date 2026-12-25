@@ -72,11 +72,29 @@ Use an appliance hostname that matches the certificate.
 Set `protocol` to `https` and add `"verify_tls": true` to the existing JSON object.
 Keep the existing host, API key, and agent identity.
 
-With verification enabled, the agent uses HTTPS even if the saved protocol says HTTP.
+With verification enabled, the agent requires HTTPS with TLS 1.2 or later even if the saved protocol says HTTP.
 It rejects redirects and certificates that fail validation. It never retries over HTTP.
 The setting does not require a post-quantum key exchange.
 Confirm a new package report, job poll and postback before enabling verification on more agents.
 To restore the previous policy, restore the original configuration.
+
+### Test appliance connections through a proxy
+
+From the agent repository, use Go 1.26.12 to run the isolated tests.
+
+```sh
+SKIP_UPDATES=true GOTOOLCHAIN=go1.26.12 go test -race -count=1 -v -run '^Test(VerifiedApplianceProxy|Appliance)' .
+```
+
+The proxy test uses a local CONNECT tunnel and a temporary private certificate authority.
+It enables `tlsmlkem=1` only for the test.
+The test compares the negotiated TLS group with the job connection that the agent reports.
+It covers hybrid and classical TLS 1.3 and classical TLS 1.2.
+The verified client must reject an invalid or missing certificate and a proxy refusal.
+
+The ordinary release build keeps its existing Go toolchain.
+The `verify_tls` setting alone does not enable hybrid key exchange.
+The separate compatibility tests cover explicit HTTP and legacy HTTPS with invalid certificates.
 
 ### Hosted Linux TLS pilot
 

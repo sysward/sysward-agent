@@ -14,6 +14,39 @@ on: push
 #  pull_request:
 
 jobs:
+  appliance-tls:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    timeout-minutes: 10
+    env:
+      SKIP_UPDATES: "true"
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.26.12'
+      - name: Test verified and legacy appliance connections
+        shell: bash
+        run: |
+          set -eo pipefail
+          log="$RUNNER_TEMP/appliance-tls.log"
+          go test -race -count=1 -v -run '^Test(VerifiedApplianceProxy|Appliance)' . | tee "$log"
+          for scenario in hybrid classical tls12 untrusted expired wrong-name no-cert proxy-denied; do
+            grep -Fq -- "--- PASS: TestVerifiedApplianceProxy/$scenario (" "$log"
+          done
+          for scenario in http https-no-certificate https-to-http; do
+            grep -Fq -- "--- PASS: TestApplianceWithoutCertificate/$scenario (" "$log"
+          done
+          for scenario in trusted unknown_authority expired not_yet_valid hostname_mismatch; do
+            grep -Fq -- "--- PASS: TestApplianceCertificateCompatibility/$scenario (" "$log"
+          done
+          grep -Fq -- "--- PASS: TestApplianceVerificationOptIn (" "$log"
+      - name: Test the separate hosted client
+        run: go test -race -count=1 -tags hostedpilot -run '^TestPilot' .
+
   test:
     runs-on: self-hosted
     steps:
@@ -129,7 +162,7 @@ jobs:
             dist/repo
 
   deploy:
-    needs: test
+    needs: [test, appliance-tls]
     runs-on: self-hosted
     if: github.ref == 'refs/heads/master'
     concurrency:
