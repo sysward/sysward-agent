@@ -155,3 +155,23 @@ Follow the [check-in procedure](https://github.com/sysward/web/blob/master/docs/
 The authenticated run processes normal jobs and sends inventory.
 It skips self-update and leaves cron, the installed binary and the enrollment configuration in place.
 If verification fails, investigate the certificate and trust store. The pilot never retries with verification disabled.
+
+### Investigate an absent TLS group on Linux
+
+A compatible build and a hosted build can report the same version.
+Use the reviewed release artifact for the installed version and architecture.
+For Linux amd64, use the hashes of `sysward` and `hosted/sysward` from `release.sha256`.
+Set `COMPATIBLE` and `HOSTED` to those two SHA-256 values in that order.
+On the authorized Linux host, run the following command from this checkout.
+
+```sh
+python3 -I ci/diagnose_hosted.py "$COMPATIBLE" "$HOSTED"
+```
+
+The diagnostic reads the installed files in `/opt/sysward/bin`.
+It does not run the agent, contact the server or change the retry timer.
+It prints a classification without the API key, host name or custom URL.
+The current shell and scheduled service can use different environment variables.
+An active retry timer does not identify the reason for a failed attempt.
+Review the local update log for the last attempt.
+Keep the working agent installed.
