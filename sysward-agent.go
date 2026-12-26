@@ -548,6 +548,10 @@ func runStandardAgent() {
 	agent := NewAgent()
 
 	if displayVersion {
+		if !acceptUpdateVersion(os.Args[0], "config.json", probeUpdateTransport) {
+			fmt.Fprintln(os.Stderr, "Cannot confirm the update connection. Keep the installed agent.")
+			os.Exit(1)
+		}
 		fmt.Printf("SysWard Agent v%d\n", CurrentVersion())
 		os.Exit(0)
 	}

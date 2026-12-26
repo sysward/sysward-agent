@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"net/http"
 	"os"
@@ -105,17 +106,54 @@ func installHostedBuild(platform string, releases *http.Client, destination stri
 	return err
 }
 
-// The candidate runs this without reading local credentials or starting jobs.
-func probeStandardHosted() bool {
+// The deployed updater runs a temporary file with -version before it
+// renames it over the working binary. Use the same configuration directory
+// as the calling agent. A regular version query must remain local.
+func acceptUpdateVersion(path, settingsPath string, probe func() bool) bool {
+	if !strings.HasPrefix(filepath.Base(path), ".sysward-update-") {
+		return true
+	}
+	raw, err := os.ReadFile(settingsPath)
+	if err != nil {
+		return false
+	}
+	var target struct {
+		Host string `json:"host"`
+	}
+	if json.Unmarshal(raw, &target) != nil || target.Host == "" {
+		return false
+	}
+	settings := ConfigSettings{Host: target.Host}
+	return !settings.hosted() || probe()
+}
+
+// Both probes use the standard client without the agent key or identity.
+func hostedProbeClient() http.Client {
 	a := &Agent{}
 	a.applyConfig(ConfigSettings{Host: hostedAPI, Protocol: "https"})
-	client := GetHttpClient()
+	return GetHttpClient()
+}
+
+func probeUpdateTransport() bool {
+	client := hostedProbeClient()
+	// The old updater gives the candidate five seconds in total.
+	client.Timeout = 3 * time.Second
+	return probeHostedConnection(client, false)
+}
+
+func probeStandardHosted() bool {
+	client := hostedProbeClient()
 	client.Timeout = 8 * time.Second
+	return probeHostedConnection(client, true)
+}
+
+func probeHostedConnection(client http.Client, requireHybrid bool) bool {
+	defer client.CloseIdleConnections()
 	response, err := client.Head("https://" + hostedAPI + "/api/v1/agent")
 	if err != nil {
 		return false
 	}
 	defer response.Body.Close()
 	return response.StatusCode < 500 && response.StatusCode/100 != 3 && response.TLS != nil &&
-		len(response.TLS.VerifiedChains) > 0 && observedTLS(response.TLS) == "hybrid"
+		len(response.TLS.VerifiedChains) > 0 && (!requireHybrid || observedTLS(response.TLS) == "hybrid")
 }

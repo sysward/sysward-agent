@@ -83,8 +83,22 @@ jobs:
           printf 'Release %s from %s. SHA-256 of release.sha256 is %s.\n' \
             "$(cat version)" "$GITHUB_SHA" "$digest" >> "$GITHUB_STEP_SUMMARY"
       - name: Test the public hosted TLS connection on the release candidate branch
-        if: github.ref == 'refs/heads/feat/hosted-standard-tls'
-        run: ./hosted/sysward -probe-hosted
+        if: github.ref == 'refs/heads/feat/hosted-standard-tls' || github.ref == 'refs/heads/feat/unix-update-signatures' || github.ref == 'refs/heads/master'
+        shell: bash
+        run: |
+          set -euo pipefail
+          ./hosted/sysward -probe-hosted
+          # Match the old updater's pre-rename test on a clean, credential-free fixture.
+          scratch=$(mktemp -d)
+          trap 'rm -f "$scratch/.sysward-update-1" "$scratch/config.json"; rmdir "$scratch"' EXIT
+          cp -f sysward "$scratch/.sysward-update-1"
+          printf '%s\n' '{"host":"sysward.com","protocol":"https"}' > "$scratch/config.json"
+          expected="SysWard Agent v$(cat version)"
+          (cd "$scratch" && test "$(timeout 5 ./.sysward-update-1 -version)" = "$expected")
+          if (cd "$scratch" && HTTPS_PROXY=http://127.0.0.1:1 timeout 5 ./.sysward-update-1 -version); then
+            echo "::error::A failed hosted probe allowed installation."
+            exit 1
+          fi
       - name: Stage release artifacts
         if: github.ref == 'refs/heads/master'
         uses: actions/upload-artifact@v4

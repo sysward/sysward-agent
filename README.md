@@ -70,10 +70,24 @@ It does not change the protocol, trust policy, proxy, job handling or update con
 Appliances retain their existing behavior even with self-signed, expired or mismatched certificates.
 Clients that require a valid certificate still reject invalid certificates.
 
+### Hosted updates
+
+The standard agent requires verified HTTPS for `sysward.com` on port 443.
+The current updater runs a temporary candidate with `-version` before it replaces the installed agent.
+For the hosted address, that candidate tests the API with a credential-free HEAD request.
+If certificate validation or the connection fails, the updater keeps the installed agent.
+A normal version request stays local.
+Private appliance updates skip this hosted test.
+
+After a successful report, compatible hosts can try a second binary from the same release.
+The agent tests the pinned binary for a verified hybrid connection before installation.
+If that test fails, the compatible binary continues to report.
+The agent keeps a hard link to its previous compatible binary during promotion.
+
 ### Optional appliance certificate verification
 
-This candidate adds the boolean `verify_tls` setting to `/opt/sysward/bin/config.json`.
-The released agent can ignore this setting. Confirm the agent version before relying on it.
+The Unix agent supports the boolean `verify_tls` setting to `/opt/sysward/bin/config.json`.
+Older agents can ignore this setting. Make sure that the installed version supports it.
 
 If you omit the setting or set it to `false`, the agent keeps its existing connection policy.
 An explicit HTTP endpoint still works. HTTP exposes credentials and inventory on the network.
@@ -115,7 +129,7 @@ The separate compatibility tests cover explicit HTTP and legacy HTTPS with inval
 ### Hosted Linux TLS pilot
 
 The separate `hosted-tls-pilot` artifact contains Linux binaries for amd64 and arm64.
-The regular agent and its update channel keep their existing connection policy.
+The separate pilot leaves the installed agent and its update channel unchanged.
 The pilot requires a trusted certificate for `sysward.com` and rejects redirects.
 It can negotiate hybrid or classical key exchange.
 A classical result still requires a trusted certificate.
