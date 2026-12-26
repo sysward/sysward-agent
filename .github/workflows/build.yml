@@ -33,7 +33,7 @@ jobs:
         run: |
           set -eo pipefail
           log="$RUNNER_TEMP/appliance-tls.log"
-          go test -race -count=1 -v -run '^Test(HostedStandard|VerifiedAppliance|Appliance|SelfUpdateKeepsCheckIn)' . | tee "$log"
+          go test -race -count=1 -v -run '^Test(SignedRelease|HostedStandard|VerifiedAppliance|Appliance|SelfUpdateKeepsCheckIn)' . | tee "$log"
           grep -Fq -- "--- PASS: TestVerifiedApplianceUpdate (" "$log"
           grep -Fq -- "--- PASS: TestSelfUpdateKeepsCheckIn/linux (" "$log"
           for scenario in hybrid classical tls12 untrusted expired wrong-name no-cert proxy-denied; do
@@ -47,6 +47,8 @@ jobs:
             grep -Fq -- "--- PASS: TestApplianceCertificateCompatibility/$scenario (" "$log"
           done
           grep -Fq -- "--- PASS: TestApplianceVerificationOptIn (" "$log"
+      - name: Test offline signing against the compatible verifier
+        run: GOTOOLCHAIN=go1.27.4 go test -race -count=1 ./cmd/sign-release
       - name: Test the separate hosted client
         run: go test -race -count=1 -tags hostedpilot -run '^TestPilot' .
 

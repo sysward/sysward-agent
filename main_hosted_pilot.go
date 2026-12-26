@@ -1,6 +1,6 @@
 //go:build hostedpilot && linux && go1.26
 
-// The module targets Go 1.17. Enable the hybrid default only for this binary.
+// The module targets Go 1.22. Enable the hybrid default only for this binary.
 //go:debug tlsmlkem=1
 
 package main

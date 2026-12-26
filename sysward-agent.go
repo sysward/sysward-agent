@@ -495,6 +495,9 @@ func downloadAgentUpdate(releases *http.Client, url, destination string, version
 	if size == 0 || size > agentBinaryLimit {
 		return fmt.Errorf("invalid agent download size")
 	}
+	if err := verifyRelease(context.Background(), releases, url, version, binary); err != nil {
+		return err
+	}
 	if err := binary.Chmod(0755); err != nil {
 		return err
 	}

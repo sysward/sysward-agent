@@ -139,6 +139,9 @@ func installPinnedBuild(ctx context.Context, client *http.Client, location, dest
 	if size == 0 || size > agentBinaryLimit || hex.EncodeToString(hash.Sum(nil)) != hex.EncodeToString(digest) {
 		return false, errors.New("agent download failed checksum verification")
 	}
+	if err := verifyRelease(ctx, client, location, version, binary); err != nil {
+		return false, err
+	}
 	if err := binary.Chmod(0755); err != nil {
 		return false, err
 	}
