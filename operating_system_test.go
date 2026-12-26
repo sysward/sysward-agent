@@ -9,11 +9,15 @@ import (
 )
 
 func TestSystemUid(t *testing.T) {
-	Convey("Given i have valid network interfaces with MACs", t, func() {
-		Convey("Then I should get a UID", func() {
-			So(getSystemUID(), ShouldNotBeNil)
-		})
-	})
+	oldReader := fileReader
+	defer func() { fileReader = oldReader }()
+	f := new(MockReader)
+	f.On("FileExists", "/opt/sysward/bin/uid").Return(true)
+	f.On("ReadFile", "/opt/sysward/bin/uid").Return([]byte("enrolled-host"), nil)
+	fileReader = f
+	if got := getSystemUID(); got != "enrolled-host" {
+		t.Fatal("agent did not reuse the enrolled identity")
+	}
 }
 
 //linux-vs8b:~ # zypper ps -s

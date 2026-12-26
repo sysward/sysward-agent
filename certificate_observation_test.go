@@ -32,6 +32,7 @@ func applianceCertificate(t *testing.T, mode string) (tls.Certificate, *x509.Cer
 	now := time.Now()
 	leaf := &x509.Certificate{Subject: pkix.Name{CommonName: "Test appliance"}, SerialNumber: big.NewInt(2), NotBefore: now.Add(-time.Hour), NotAfter: now.Add(time.Hour),
 		IPAddresses: []net.IP{net.ParseIP("127.0.0.1")}, ExtKeyUsage: []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth}}
+	leaf.DNSNames = []string{hostedAPI}
 	switch mode {
 	case "expired":
 		leaf.NotAfter = now.Add(-time.Minute)
@@ -117,7 +118,7 @@ func TestApplianceCertificateCompatibility(t *testing.T) {
 			client := GetHttpClient()
 			defer client.CloseIdleConnections()
 			transport := client.Transport.(*http.Transport)
-			if transport.TLSClientConfig.InsecureSkipVerify != (runtime.GOOS != "darwin") {
+			if transport.TLSClientConfig.InsecureSkipVerify != (runtime.GOOS != "darwin" && !hostedPilot) {
 				t.Fatal("client trust default changed")
 			}
 			// Simulate the existing Linux transport even on macOS test runners.
@@ -156,13 +157,24 @@ func TestApplianceCertificateCompatibility(t *testing.T) {
 			defer strict.CloseIdleConnections()
 			strict.Transport.(*http.Transport).TLSClientConfig = &tls.Config{RootCAs: roots}
 			a.httpClient = strict
+			registration := a.CheckIn(AgentData{})
 			got := a.GetJobs()
+			a.JobPostBack(Job{JobId: 1})
+			report := a.CheckIn(AgentData{})
 			if mode == "trusted" {
-				if got != "[]" || obs.certificateStatus() != "trusted" {
+				if registration != nil || report != nil || got != "[]" || obs.certificateStatus() != "trusted" {
 					t.Fatal("private CA failed")
 				}
-			} else if got != "" || obs.result != nil || obs.transport != "" || atomic.LoadInt32(&jobs) != 1 {
-				t.Fatal("strict client accepted invalid peer or reused an earlier observation")
+				if atomic.LoadInt32(&jobs) != 2 || atomic.LoadInt32(&posts) != 2 || atomic.LoadInt32(&checkins) != 4 {
+					t.Fatal("incomplete agent cycle with trusted private CA")
+				}
+			} else {
+				if registration == nil || report == nil || got != "" || obs.result != nil || obs.transport != "" {
+					t.Fatal("strict client accepted invalid peer or reused an earlier observation")
+				}
+				if atomic.LoadInt32(&jobs) != 1 || atomic.LoadInt32(&posts) != 1 || atomic.LoadInt32(&checkins) != 2 {
+					t.Fatal("strict client delivered a request after certificate failure")
+				}
 			}
 		})
 	}

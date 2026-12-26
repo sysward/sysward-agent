@@ -14,7 +14,51 @@ on: push
 #  pull_request:
 
 jobs:
+  appliance-tls:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    timeout-minutes: 10
+    env:
+      SKIP_UPDATES: "true"
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.26.12'
+      - name: Test verified and legacy appliance connections
+        shell: bash
+        run: |
+          set -eo pipefail
+          log="$RUNNER_TEMP/appliance-tls.log"
+          go test -race -count=1 -v -run '^Test(SignedRelease|HostedStandard|VerifiedAppliance|Appliance|SelfUpdateKeepsCheckIn)' . | tee "$log"
+          grep -Fq -- "--- PASS: TestVerifiedApplianceUpdate (" "$log"
+          grep -Fq -- "--- PASS: TestSelfUpdateKeepsCheckIn/linux (" "$log"
+          for scenario in hybrid classical tls12 untrusted expired wrong-name no-cert proxy-denied; do
+            grep -Fq -- "--- PASS: TestHostedStandardProxy/$scenario (" "$log"
+            grep -Fq -- "--- PASS: TestVerifiedApplianceProxy/$scenario (" "$log"
+          done
+          for scenario in http https-no-certificate https-to-http; do
+            grep -Fq -- "--- PASS: TestApplianceWithoutCertificate/$scenario (" "$log"
+          done
+          for scenario in trusted unknown_authority expired not_yet_valid hostname_mismatch; do
+            grep -Fq -- "--- PASS: TestApplianceCertificateCompatibility/$scenario (" "$log"
+          done
+          grep -Fq -- "--- PASS: TestApplianceVerificationOptIn (" "$log"
+      - name: Test offline signing against the compatible verifier
+        env:
+          GOTOOLCHAIN: go1.27.4
+        run: |
+          go test -race -count=1 ./cmd/sign-release
+          python3 -B ci/signed_rehearsal.py
+      - name: Test the separate hosted client
+        run: go test -race -count=1 -tags hostedpilot -run '^TestPilot' .
+
   test:
+    outputs:
+      bundle_digest: ${{ steps.bundle.outputs.digest }}
     runs-on: self-hosted
     steps:
       - uses: actions/checkout@v4
@@ -26,11 +70,35 @@ jobs:
         run: make build_agent
       - name: Test
         run: SKIP_UPDATES=true go test -v ./...
-      - name: Prepare macOS release manifest
-        if: github.ref == 'refs/heads/master'
+      - name: Test the release files
+        run: python3 -B -m unittest discover -s ci
+      - name: Validate release binaries and prepare macOS manifests
+        id: bundle
+        shell: bash
         run: |
-          printf '%s %s\n' "$(cat version)" "$(sha256sum sysward_darwin_arm64 | cut -d ' ' -f 1)" > macos-arm64.release
-          printf '%s %s\n' "$(cat version)" "$(sha256sum sysward_darwin_amd64 | cut -d ' ' -f 1)" > macos-amd64.release
+          python3 -I ci/release_bundle.py
+          sha256sum --check --strict release.sha256
+          digest=$(sha256sum release.sha256 | cut -d ' ' -f 1)
+          echo "digest=$digest" >> "$GITHUB_OUTPUT"
+          printf 'Release %s from %s. SHA-256 of release.sha256 is %s.\n' \
+            "$(cat version)" "$GITHUB_SHA" "$digest" >> "$GITHUB_STEP_SUMMARY"
+      - name: Test the public hosted TLS connection on the release candidate branch
+        if: github.ref == 'refs/heads/feat/hosted-standard-tls' || github.ref == 'refs/heads/feat/unix-update-signatures' || github.ref == 'refs/heads/master'
+        shell: bash
+        run: |
+          set -euo pipefail
+          ./hosted/sysward -probe-hosted
+          # Match the old updater's pre-rename test on a clean, credential-free fixture.
+          scratch=$(mktemp -d)
+          trap 'rm -f "$scratch/.sysward-update-1" "$scratch/config.json"; rmdir "$scratch"' EXIT
+          cp -f sysward "$scratch/.sysward-update-1"
+          printf '%s\n' '{"host":"sysward.com","protocol":"https"}' > "$scratch/config.json"
+          expected="SysWard Agent v$(cat version)"
+          (cd "$scratch" && test "$(timeout 5 ./.sysward-update-1 -version)" = "$expected")
+          if (cd "$scratch" && HTTPS_PROXY=http://127.0.0.1:1 timeout 5 ./.sysward-update-1 -version); then
+            echo "::error::A failed hosted probe allowed installation."
+            exit 1
+          fi
       - name: Stage release artifacts
         if: github.ref == 'refs/heads/master'
         uses: actions/upload-artifact@v4
@@ -38,7 +106,18 @@ jobs:
           name: sysward-release
           if-no-files-found: error
           path: |
+            release.sha256
+            release_keys.txt
+            signature-targets.tsv
             trex.py
+            hosted/sysward
+            hosted/sysward_arm64
+            hosted/sysward_armv6l
+            hosted/sysward_armv7l
+            hosted/sysward_freebsd_amd64
+            hosted/sysward_freebsd_arm64
+            hosted/sysward_darwin_amd64
+            hosted/sysward_darwin_arm64
             version
             sysward
             sysward_x86_64
@@ -129,7 +208,7 @@ jobs:
             dist/repo
 
   deploy:
-    needs: test
+    needs: [test, appliance-tls]
     runs-on: self-hosted
     if: github.ref == 'refs/heads/master'
     concurrency:
@@ -138,6 +217,30 @@ jobs:
       - uses: actions/download-artifact@v4
         with:
           name: sysward-release
+      - name: Verify every downloaded release file
+        shell: bash
+        env:
+          EXPECTED_DIGEST: ${{ needs.test.outputs.bundle_digest }}
+        run: |
+          [[ "$EXPECTED_DIGEST" =~ ^[0-9a-f]{64}$ ]]
+          actual=$(sha256sum release.sha256)
+          [[ "${actual%% *}" == "$EXPECTED_DIGEST" ]]
+          sha256sum --check --strict release.sha256
+          # This job has no offline signer. Never release an enrolled
+          # build through the unsigned publisher, even after a retry.
+          if ! printf 'unenrolled\n' | cmp -s - release_keys.txt; then
+            echo "::error::The signed channel requires a reviewed offline signature for every target."
+            exit 1
+          fi
+      - name: Publish pinned builds before the compatible agents
+        shell: bash
+        run: |
+          set -eo pipefail
+          while read -r digest name; do
+            if [[ "$name" == hosted/* ]]; then
+              aws s3 cp "$name" "s3://updates.sysward.com/hosted/$digest/sysward" --cache-control 'public,max-age=31536000,immutable'
+            fi
+          done < release.sha256
       - run: aws s3 cp trex.py s3://updates.sysward.com/
       - run: aws s3 cp sysward s3://updates.sysward.com/
       - run: aws s3 cp sysward_x86_64 s3://updates.sysward.com/

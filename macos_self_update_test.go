@@ -58,7 +58,8 @@ func TestMacOSAgentSelfUpdate(t *testing.T) {
 		return nil
 	}
 	run := func(current int64, verify func(context.Context, string, int64) error) (bool, error) {
-		return updateMacOSAgent(context.Background(), release.Client(), base, target, current, verify)
+		updated, _, err := updateMacOSAgentFor(runtime.GOARCH, context.Background(), release.Client(), base, target, current, verify)
+		return updated, err
 	}
 
 	rejected, err := run(19, func(context.Context, string, int64) error { return errors.New("invalid code signature") })
@@ -135,7 +136,7 @@ func TestMacOSAgentSelfUpdateUsesTheArchitecturesRelease(t *testing.T) {
 			target := filepath.Join(t.TempDir(), "sysward")
 			require.NoError(t, os.WriteFile(target, []byte("installed"), 0755))
 
-			updated, err := updateMacOSAgentFor(goarch, context.Background(), release.Client(), base, target, 19,
+			updated, _, err := updateMacOSAgentFor(goarch, context.Background(), release.Client(), base, target, 19,
 				func(context.Context, string, int64) error { return nil })
 			require.NoError(t, err)
 			require.True(t, updated)
@@ -151,7 +152,7 @@ func TestMacOSAgentSelfUpdateUsesTheArchitecturesRelease(t *testing.T) {
 	defer release.Close()
 	base, err := agentReleaseBase(release.URL)
 	require.NoError(t, err)
-	updated, err := updateMacOSAgentFor("386", context.Background(), release.Client(), base, filepath.Join(t.TempDir(), "sysward"), 19,
+	updated, _, err := updateMacOSAgentFor("386", context.Background(), release.Client(), base, filepath.Join(t.TempDir(), "sysward"), 19,
 		func(context.Context, string, int64) error { return nil })
 	require.Error(t, err)
 	require.False(t, updated)
@@ -199,15 +200,14 @@ func buildVersionProbe(t *testing.T, version int64) string {
 	require.NoError(t, os.WriteFile(source, []byte(program), 0600))
 	binary := filepath.Join(dir, "probe")
 	build := exec.Command("go", "build", "-o", binary, source)
-	build.Env = append(os.Environ(), "GOOS=darwin", "GOARCH="+runtime.GOARCH, "CGO_ENABLED=0")
+	build.Env = append(os.Environ(), "GOOS="+runtime.GOOS, "GOARCH="+runtime.GOARCH, "CGO_ENABLED=0")
 	out, err := build.CombinedOutput()
 	require.NoError(t, err, string(out))
 	return binary
 }
 
 // verifyMacOSAgent is what the updater and installer run on a downloaded agent.
-// Every other test injects its own verify, so this is the one that pins the real
-// thing: the version is checked, and on Apple Silicon a binary without a valid
+// This test checks the version. On Apple Silicon a binary without a valid
 // code signature is refused (the kernel would not run it for the customer).
 func TestVerifyMacOSAgentChecksVersionAndSignature(t *testing.T) {
 	if runtime.GOOS != "darwin" {

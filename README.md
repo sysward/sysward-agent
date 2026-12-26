@@ -3,6 +3,18 @@
 For more information please visit https://sysward.com/
 
 
+## Check-ins during a self-update
+
+On Linux, FreeBSD, OpenBSD and macOS, the running agent finishes its normal cycle after replacing the executable.
+It polls for jobs once and sends one report.
+Its pings identify the version that started the cycle.
+The next scheduled run starts the new version.
+If the agent cannot determine the architecture or install the update, it continues with the existing version.
+
+Older agents can still skip one report when they install this change.
+The new behavior starts with the next self-update.
+Compare the same active agent IDs before each release and for 15 minutes after publication.
+
 ## Alpine Linux, FreeBSD and OpenBSD
 
 Select the operating system on the SysWard dashboard's **Install agent** page to get the installation command. The Alpine agent uses the static Linux binary. FreeBSD and OpenBSD builds are available for amd64 and arm64 when published to the release server.
@@ -57,3 +69,89 @@ This observation makes no additional request to the server.
 It does not change the protocol, trust policy, proxy, job handling or update configuration.
 Appliances retain their existing behavior even with self-signed, expired or mismatched certificates.
 Clients that require a valid certificate still reject invalid certificates.
+
+### Hosted updates
+
+The standard agent requires verified HTTPS for `sysward.com` on port 443.
+The current updater runs a temporary candidate with `-version` before it replaces the installed agent.
+For the hosted address, that candidate tests the API with a credential-free HEAD request.
+If certificate validation or the connection fails, the updater keeps the installed agent.
+A normal version request stays local.
+Private appliance updates skip this hosted test.
+
+After a successful report, compatible hosts can try a second binary from the same release.
+The agent tests the pinned binary for a verified hybrid connection before installation.
+If that test fails, the compatible binary continues to report.
+The agent keeps a hard link to its previous compatible binary during promotion.
+
+### Optional appliance certificate verification
+
+The Unix agent supports the boolean `verify_tls` setting to `/opt/sysward/bin/config.json`.
+Older agents can ignore this setting. Make sure that the installed version supports it.
+
+If you omit the setting or set it to `false`, the agent keeps its existing connection policy.
+An explicit HTTP endpoint still works. HTTP exposes credentials and inventory on the network.
+macOS still validates HTTPS certificates.
+
+To enable verification on a test host, first install the issuing authority in the operating system trust store.
+Use an appliance hostname that matches the certificate.
+Set `protocol` to `https` and add `"verify_tls": true` to the existing JSON object.
+Keep the existing host, API key, and agent identity.
+
+With verification enabled, the agent requires HTTPS with TLS 1.2 or later even if the saved protocol says HTTP.
+It rejects redirects and certificates that fail validation. It never retries over HTTP.
+The setting does not require a post-quantum key exchange.
+Confirm a new package report, job poll and postback before enabling verification on more agents.
+To restore the previous policy, restore the original configuration.
+
+### Test appliance connections through a proxy
+
+From the agent repository, use Go 1.26.12 to run the isolated tests.
+
+```sh
+SKIP_UPDATES=true GOTOOLCHAIN=go1.26.12 go test -race -count=1 -v -run '^Test(VerifiedAppliance|Appliance|SelfUpdateKeepsCheckIn)' .
+```
+
+The proxy test uses a local CONNECT tunnel and a temporary private certificate authority.
+It enables `tlsmlkem=1` only for the test.
+The test compares the negotiated TLS group with the job connection that the agent reports.
+It covers hybrid and classical TLS 1.3 and classical TLS 1.2.
+The verified client must reject an invalid or missing certificate and a proxy refusal.
+
+On Linux, the update test replaces a temporary agent binary during the same cycle.
+It requires two pings, one job poll and one inventory report through the proxy.
+If the appliance rejects the report, the test requires the agent to return the error.
+
+The ordinary release build keeps its existing Go toolchain.
+The `verify_tls` setting alone does not enable hybrid key exchange.
+The separate compatibility tests cover explicit HTTP and legacy HTTPS with invalid certificates.
+
+### Hosted Linux TLS pilot
+
+The separate `hosted-tls-pilot` artifact contains Linux binaries for amd64 and arm64.
+The separate pilot leaves the installed agent and its update channel unchanged.
+The pilot requires a trusted certificate for `sysward.com` and rejects redirects.
+It can negotiate hybrid or classical key exchange.
+A classical result still requires a trusted certificate.
+
+On Linux amd64, run `./hosted-pilot-amd64 -probe` to test the hosted TLS connection.
+The probe sends a HEAD request without an API key.
+An HTTP 405 response means that the endpoint rejected HEAD.
+The probe tests TLS only. It cannot confirm that an agent can check in.
+
+Use a dedicated, explicitly approved hosted Linux test machine for an authenticated run.
+The machine must already have a unique agent identity and an enrollment at exactly `https://sysward.com`.
+Exclude appliances and machines that share an agent identity.
+Keep the pilot binary outside the installed agent directory.
+Follow the [check-in procedure](https://github.com/sysward/web/blob/master/docs/agent-checkins.md) before and after each change.
+
+1. On the approved machine, run `sha256sum -c SHA256SUMS` in the extracted artifact directory.
+2. Reserve one scheduled run for the pilot. Prevent overlap with the installed agent.
+3. On amd64, run `sudo ./hosted-pilot-amd64 -run-on APPROVED_HOSTNAME` with the approved machine name.
+4. On arm64, use `hosted-pilot-arm64` instead.
+5. Resume the normal schedule after the single run.
+6. Compare the same agent IDs at 5, 10 and 15 minutes. Stop expansion if any ID misses the deadline.
+
+The authenticated run processes normal jobs and sends inventory.
+It skips self-update and leaves cron, the installed binary and the enrollment configuration in place.
+If verification fails, investigate the certificate and trust store. The pilot never retries with verification disabled.

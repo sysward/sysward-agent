@@ -1,0 +1,44 @@
+name: Hosted Linux TLS pilot
+
+on:
+  push:
+    branches: [pilot/hosted-tls]
+
+permissions:
+  contents: read
+
+jobs:
+  pilot:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      SKIP_UPDATES: "true"
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.26.12'
+      - name: Test both clients
+        run: |
+          go test -count=1 ./...
+          go test -count=1 -race -tags hostedpilot ./...
+      - name: Build standalone Linux binaries
+        run: |
+          version="$(date -u +%Y%m%d)${GITHUB_RUN_ID}"
+          for arch in amd64 arm64; do
+            CGO_ENABLED=0 GOARCH="$arch" go build -trimpath -tags hostedpilot \
+              -ldflags "-X main.Version=$version" -o "hosted-pilot-$arch" .
+          done
+          sha256sum hosted-pilot-amd64 hosted-pilot-arm64 > SHA256SUMS
+      - name: Test the hosted connection without enrollment
+        run: ./hosted-pilot-amd64 -probe
+      - uses: actions/upload-artifact@v4
+        with:
+          name: hosted-tls-pilot
+          if-no-files-found: error
+          path: |
+            hosted-pilot-amd64
+            hosted-pilot-arm64
+            SHA256SUMS

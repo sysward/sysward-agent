@@ -13,6 +13,7 @@ import (
 	"net/url"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"runtime"
 	"strconv"
 	"strings"
@@ -56,6 +57,25 @@ func (a *Agent) Startup() {
 }
 
 func (a *Agent) startup(platform string) {
+	a.preparePlatform(platform)
+	a.applyConfig(NewConfig("config.json"))
+}
+
+func (a *Agent) applyConfig(settings ConfigSettings) {
+	if settings.hosted() {
+		settings.VerifyTLS = true
+	}
+	if settings.VerifyTLS {
+		settings.Protocol = "https"
+	}
+	config = SyswardConfig{AgentConfig: settings}
+	// NewAgent creates the API client before the agent reads config.json.
+	// The first job request and inventory must use the configured policy too.
+	a.api = SyswardApi{httpClient: GetHttpClient(), observation: &a.observation}
+	api = a.api
+}
+
+func (a *Agent) preparePlatform(platform string) {
 	verifyRoot()
 
 	if platform == "darwin" {
@@ -105,15 +125,13 @@ func (a *Agent) startup(platform string) {
 
 	checkPreReqs()
 	logging.LogMsg("pre-reqs verified")
-	configSettings := NewConfig("config.json")
-	config = SyswardConfig{AgentConfig: configSettings}
 }
 
 var DefaultDialer = &net.Dialer{Timeout: 2 * time.Second, KeepAlive: 2 * time.Second}
 
-func GetHttpClient() http.Client {
+func newHTTPClient(policy *tls.Config) http.Client {
 	tr := &http.Transport{
-		TLSClientConfig:     &tls.Config{InsecureSkipVerify: runtime.GOOS != "darwin"},
+		TLSClientConfig:     policy,
 		Dial:                DefaultDialer.Dial,
 		TLSHandshakeTimeout: 2 * time.Second,
 	}
@@ -188,10 +206,14 @@ func UnregisterAgent() error {
 	return nil
 }
 
-func (a *Agent) Run() {
-	var err error
+func (a *Agent) Run() error {
+	return a.run(runtime.GOOS, agentReleaseClient(), "/opt/sysward/bin/sysward")
+}
 
-	CheckForUpdate()
+func (a *Agent) run(platform string, releases *http.Client, destination string) error {
+	// Replacing the file leaves this process running its original version.
+	// Finish one normal cycle here. Only the scheduler starts the next one.
+	sameRelease := checkForUpdate(platform, releases, destination)
 	PingApi()
 
 	logging.LogMsg("package list update - start")
@@ -263,13 +285,19 @@ func (a *Agent) Run() {
 		agentData.CustomHostname = customHostname
 	}
 
-	err = api.CheckIn(agentData)
+	err := api.CheckIn(agentData)
 	if err != nil {
 		logging.LogMsg(fmt.Sprintf("[fatal] %s", err))
 	} else {
 		markInventorySent(agentData.InstalledInventory, time.Now())
+		if sameRelease {
+			if err := installHostedBuild(platform, releases, destination); err != nil {
+				logging.LogMsg("Keeping the compatible agent: " + withoutAddress(err))
+			}
+		}
 	}
 	logging.LogMsg("Agent finished")
+	return err
 }
 
 func (a *Agent) InstallCron() {
@@ -374,7 +402,7 @@ func CheckScriptUpdates() {
 
 }
 
-func CheckForUpdate() {
+func checkForUpdate(platform string, releases *http.Client, destination string) (sameRelease bool) {
 	settings := config.Config()
 	if os.Getenv("SKIP_UPDATES") == "true" || settings.SkipSelfUpdate {
 		return
@@ -384,23 +412,22 @@ func CheckForUpdate() {
 		logging.LogMsg(err.Error())
 		return
 	}
-	if runtime.GOOS == "darwin" {
+	if platform == "darwin" {
 		ctx, cancel := context.WithTimeout(context.Background(), 2*httpTimeout)
 		defer cancel()
-		updated, err := updateMacOSAgent(ctx, agentReleaseClient(), base, "/opt/sysward/bin/sysward", CurrentVersion(), verifyMacOSAgent)
+		updated, same, err := updateMacOSAgentFor(runtime.GOARCH, ctx, releases, base, destination, CurrentVersion(), verifyMacOSAgent)
 		if err != nil {
 			logging.LogMsg(fmt.Sprintf("updating macOS agent: %v", err))
 		} else if updated {
 			logging.LogMsg("Agent updated. The next launchd run will start the new binary.")
-			os.Exit(0)
 		}
-		return
+		return same
 	}
 
 	CheckScriptUpdates()
 
 	version := CurrentVersion()
-	resp, err := agentReleaseClient().Get(base.String() + "/version")
+	resp, err := releases.Get(base.String() + "/version")
 	if err != nil {
 		logging.LogMsg(err.Error())
 		return
@@ -426,31 +453,28 @@ func CheckForUpdate() {
 	architecture, err := runner.Run("uname", "-m")
 	if err != nil {
 		logging.LogMsg("Error getting architecture: " + err.Error())
-		os.Exit(1)
+		return
 	}
 
 	architecture = strings.TrimSpace(architecture)
-	if runtime.GOOS == "freebsd" || runtime.GOOS == "openbsd" {
-		architecture = runtime.GOOS + "_" + runtime.GOARCH
+	if platform == "freebsd" || platform == "openbsd" {
+		architecture = platform + "_" + runtime.GOARCH
 	}
 
 	if latestVersion > version {
 		logging.LogMsg(fmt.Sprintf("Current Version: %d", version))
 		logging.LogMsg("Downloading latest version: " + string(body) + " | arch: " + architecture)
-		if err := downloadAgentUpdate(base.String()+"/sysward_"+architecture, latestVersion); err != nil {
+		if err := downloadAgentUpdate(releases, base.String()+"/sysward_"+architecture, destination, latestVersion); err != nil {
 			logging.LogMsg(fmt.Sprintf("updating agent: %v", err))
 			return
 		}
-		logging.LogMsg("Upgrade finished, exiting")
-		os.Exit(0)
-	} else {
-		logging.LogMsg("Versions match - nothing to update")
+		logging.LogMsg("Agent updated. The next scheduled run will start the new binary.")
 	}
-
+	return latestVersion == version
 }
 
-func downloadAgentUpdate(url string, version int64) error {
-	response, err := agentReleaseClient().Get(url)
+func downloadAgentUpdate(releases *http.Client, url, destination string, version int64) error {
+	response, err := releases.Get(url)
 	if err != nil {
 		return err
 	}
@@ -458,7 +482,7 @@ func downloadAgentUpdate(url string, version int64) error {
 	if response.StatusCode != http.StatusOK {
 		return fmt.Errorf("download returned %s", response.Status)
 	}
-	binary, err := os.CreateTemp("/opt/sysward/bin", ".sysward-update-*")
+	binary, err := os.CreateTemp(filepath.Dir(destination), ".sysward-update-*")
 	if err != nil {
 		return err
 	}
@@ -471,6 +495,9 @@ func downloadAgentUpdate(url string, version int64) error {
 	if size == 0 || size > agentBinaryLimit {
 		return fmt.Errorf("invalid agent download size")
 	}
+	if err := verifyRelease(context.Background(), releases, url, version, binary); err != nil {
+		return err
+	}
 	if err := binary.Chmod(0755); err != nil {
 		return err
 	}
@@ -482,7 +509,7 @@ func downloadAgentUpdate(url string, version int64) error {
 	if err := verifyAgentVersion(ctx, binary.Name(), version); err != nil {
 		return err
 	}
-	return os.Rename(binary.Name(), "/opt/sysward/bin/sysward")
+	return os.Rename(binary.Name(), destination)
 }
 
 func CheckIfAgentIsRunning() {
@@ -502,7 +529,7 @@ func CheckIfAgentIsRunning() {
 	}
 }
 
-func main() {
+func runStandardAgent() {
 	flag.StringVar(&group, "group", "", "join this group automatically or create it")
 	flag.StringVar(&customHostname, "custom-hostname", "", "set the custom hostname for this machine")
 	flag.StringVar(&hostname, "hostname", "", "set the hostname for this machine")
@@ -510,10 +537,21 @@ func main() {
 	flag.BoolVar(&unregisterAgent, "unregister", false, "unregister the agent at the dashboard")
 	flag.BoolVar(&installingAgent, "install", false, "used when initially installing agent, disables random backoff")
 
+	probe := flag.Bool("probe-hosted", false, "test verified HTTPS to the hosted API without credentials")
 	flag.Parse()
+	if *probe {
+		if !probeStandardHosted() {
+			os.Exit(1)
+		}
+		return
+	}
 	agent := NewAgent()
 
 	if displayVersion {
+		if !acceptUpdateVersion(os.Args[0], "config.json", probeUpdateTransport) {
+			fmt.Fprintln(os.Stderr, "Cannot confirm the update connection. Keep the installed agent.")
+			os.Exit(1)
+		}
 		fmt.Printf("SysWard Agent v%d\n", CurrentVersion())
 		os.Exit(0)
 	}

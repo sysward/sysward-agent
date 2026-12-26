@@ -1,6 +1,8 @@
 package main
 
 import (
+	"net/http"
+	"net/http/httptest"
 	"testing"
 
 	. "github.com/smartystreets/goconvey/convey"
@@ -92,7 +94,23 @@ func TestJobPostback(t *testing.T) {
 
 }
 
+// runAllJobs pings between jobs. Never inherit another test's endpoint.
+func localJobPing(t *testing.T) {
+	t.Helper()
+	t.Setenv("HTTPS_PROXY", "")
+	saved := config
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/api/v1/ping" {
+			t.Errorf("unexpected path %s", r.URL.Path)
+		}
+		w.WriteHeader(http.StatusNoContent)
+	}))
+	config = SyswardConfig{AgentConfig: ConfigSettings{Host: server.Listener.Addr().String(), Protocol: "http"}}
+	t.Cleanup(func() { server.Close(); config = saved })
+}
+
 func TestRunningAllJobs(t *testing.T) {
+	localJobPing(t)
 	pm := new(MockPackageManager)
 	a := new(MockSyswardApi)
 	f := new(MockReader)
@@ -139,13 +157,16 @@ func TestRunningAllJobs(t *testing.T) {
 }
 
 func TestGettingJobs(t *testing.T) {
+	oldAPI := api
+	t.Cleanup(func() { api = oldAPI })
+	settings := ConfigSettings{Protocol: "https", Host: "test.invalid"}
 
 	Convey("Given I have a valid configuration", t, func() {
 		Convey("There are jobs", func() {
 			a := new(MockSyswardApi)
 			a.On("GetJobs").Return(`[{"job_id":275,"job_type":"upgrade-package","package_name":"apt"}]`)
 			api = a
-			jobs := getJobs(config.Config())
+			jobs := getJobs(settings)
 			So(jobs[0].JobId, ShouldEqual, 275)
 			a.Mock.AssertExpectations(t)
 		})
@@ -154,7 +175,7 @@ func TestGettingJobs(t *testing.T) {
 			a := new(MockSyswardApi)
 			a.On("GetJobs").Return(`[]`)
 			api = a
-			jobs := getJobs(config.Config())
+			jobs := getJobs(settings)
 			So(jobs, ShouldBeEmpty)
 			a.Mock.AssertExpectations(t)
 		})
@@ -164,7 +185,7 @@ func TestGettingJobs(t *testing.T) {
 			a := new(MockSyswardApi)
 			a.On("GetJobs").Return(`as0d919{}`)
 			api = a
-			So(func() { getJobs(config.Config()) }, ShouldPanic)
+			So(func() { getJobs(settings) }, ShouldPanic)
 			a.Mock.AssertExpectations(t)
 		})
 	})

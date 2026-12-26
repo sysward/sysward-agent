@@ -12,7 +12,18 @@ import (
 	. "github.com/smartystreets/goconvey/convey"
 )
 
+func localAPIState(t *testing.T) {
+	t.Helper()
+	oldAPI, oldConfig, oldReader := api, config, fileReader
+	t.Cleanup(func() { api, config, fileReader = oldAPI, oldConfig, oldReader })
+	reader := new(MockReader)
+	reader.On("FileExists", "/opt/sysward/bin/uid").Return(true)
+	reader.On("ReadFile", "/opt/sysward/bin/uid").Return([]byte("test-uid"), nil)
+	fileReader = reader
+}
+
 func TestCheckIn(t *testing.T) {
+	localAPIState(t)
 	expected := `{"packages":null,"system_updates":{"regular":0,"security":0},"operating_system":{"name":"","uid":"","version":"","interfaces":null,"hostname":"","cpu_information":{"name":"","count":0},"memory_information":{"total":""}},"sources":null,"installed_packages":null,"group":"","custom_hostname":"","hostname":"","reboot_required":false}`
 	Convey("Checking in via the API", t, func(ctx C) {
 		handler := func(w http.ResponseWriter, r *http.Request) {
@@ -33,6 +44,7 @@ func TestCheckIn(t *testing.T) {
 }
 
 func TestApiJobFailure(t *testing.T) {
+	localAPIState(t)
 	Convey("Job failure should send the job data to the server", t, func() {
 		postedBody := ""
 		handler := func(w http.ResponseWriter, r *http.Request) {
@@ -55,6 +67,7 @@ func TestApiJobFailure(t *testing.T) {
 }
 
 func TestApiJobPostBack(t *testing.T) {
+	localAPIState(t)
 	Convey("Accepting a job post back", t, func() {
 		postedBody := ""
 		handler := func(w http.ResponseWriter, r *http.Request) {
@@ -77,6 +90,7 @@ func TestApiJobPostBack(t *testing.T) {
 }
 
 func TestApiCheckIn(t *testing.T) {
+	localAPIState(t)
 	Convey("Geting a succesful a list of jobs", t, func() {
 		handler := func(w http.ResponseWriter, r *http.Request) {
 			w.Header().Set("Content-Type", "application/json")
@@ -134,8 +148,7 @@ func TestApiCheckIn(t *testing.T) {
 // A report that cannot be delivered is logged, and the run goes on: for a
 // restart the system has already been told to go down.
 func TestAJobReportThatCannotBeDeliveredDoesNotStopTheRun(t *testing.T) {
-	oldAPI, oldConfig := api, config
-	defer func() { api, config = oldAPI, oldConfig }()
+	localAPIState(t)
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {}))
 	url := server.URL
 	server.Close() // nothing listens there now
@@ -163,8 +176,7 @@ func TestARequestErrorIsLoggedWithoutItsAddress(t *testing.T) {
 }
 
 func TestApiJobSkipped(t *testing.T) {
-	oldAPI, oldConfig := api, config
-	defer func() { api, config = oldAPI, oldConfig }()
+	localAPIState(t)
 	posted := ""
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		body, _ := ioutil.ReadAll(r.Body)
