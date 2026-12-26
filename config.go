@@ -16,6 +16,15 @@ type ConfigSettings struct {
 	ReleaseURL     string `json:"release_url,omitempty"`
 }
 
+const hostedAPI = "sysward.com"
+
+// Only the public API on its standard HTTPS port is hosted. Private DNS
+// names and custom ports retain the appliance operator's explicit policy.
+func (s ConfigSettings) hosted() bool {
+	host := strings.TrimSuffix(strings.TrimSuffix(s.Host, ":443"), ".")
+	return strings.EqualFold(host, hostedAPI)
+}
+
 type Config interface {
 	fetchJobUrl(string) string
 	fetchJobPostbackUrl() string

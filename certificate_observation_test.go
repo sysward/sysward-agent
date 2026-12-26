@@ -32,6 +32,7 @@ func applianceCertificate(t *testing.T, mode string) (tls.Certificate, *x509.Cer
 	now := time.Now()
 	leaf := &x509.Certificate{Subject: pkix.Name{CommonName: "Test appliance"}, SerialNumber: big.NewInt(2), NotBefore: now.Add(-time.Hour), NotAfter: now.Add(time.Hour),
 		IPAddresses: []net.IP{net.ParseIP("127.0.0.1")}, ExtKeyUsage: []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth}}
+	leaf.DNSNames = []string{hostedAPI}
 	switch mode {
 	case "expired":
 		leaf.NotAfter = now.Add(-time.Minute)

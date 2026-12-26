@@ -16,7 +16,6 @@ import (
 )
 
 const hostedPilot = true
-const hostedAPI = "sysward.com"
 
 // All pilot API paths use this client, including the one constructed before
 // startup reads config.json. No request follows a redirect or retries insecurely.

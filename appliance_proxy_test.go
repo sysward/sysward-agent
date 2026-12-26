@@ -20,9 +20,14 @@ import (
 // terminates TLS, inspects the payload, or dials a caller-supplied address.
 func applianceProxy(t *testing.T, target string, reject bool) *atomic.Int32 {
 	t.Helper()
+	return connectProxy(t, target, target, reject)
+}
+
+func connectProxy(t *testing.T, authority, target string, reject bool) *atomic.Int32 {
+	t.Helper()
 	var connects atomic.Int32
 	proxy := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.Method != http.MethodConnect || r.RequestURI != target || r.Header.Get("X-Sysward-Uid") != "" {
+		if r.Method != http.MethodConnect || r.RequestURI != authority || r.Header.Get("X-Sysward-Uid") != "" {
 			t.Error("unexpected request outside the TLS tunnel")
 			w.WriteHeader(http.StatusBadRequest)
 			return
@@ -65,14 +70,21 @@ func applianceProxy(t *testing.T, target string, reject bool) *atomic.Int32 {
 }
 
 func TestVerifiedApplianceProxy(t *testing.T) {
+	t.Setenv("GODEBUG", os.Getenv("GODEBUG")+",tlsmlkem=1")
+	verifyProxy(t, false)
+}
+
+func TestHostedStandardProxy(t *testing.T) {
+	verifyProxy(t, true)
+}
+
+func verifyProxy(t *testing.T, hosted bool) {
 	oldConfig, oldAPI, oldReader := config, api, fileReader
 	t.Cleanup(func() { config, api, fileReader = oldConfig, oldAPI, oldReader })
 	reader := new(MockReader)
 	reader.On("FileExists", "/opt/sysward/bin/uid").Return(true)
 	reader.On("ReadFile", "/opt/sysward/bin/uid").Return([]byte("test-uid"), nil)
 	fileReader = reader
-	// The release module still targets Go 1.17. Scope the modern setting to this test.
-	t.Setenv("GODEBUG", os.Getenv("GODEBUG")+",tlsmlkem=1")
 	for _, tc := range []struct {
 		name       string
 		version    uint16
@@ -132,9 +144,14 @@ func TestVerifiedApplianceProxy(t *testing.T) {
 			s.StartTLS()
 			defer s.Close()
 			host := s.Listener.Addr().String()
-			connects := applianceProxy(t, host, tc.name == "proxy-denied")
+			authority := host
+			if hosted {
+				host = hostedAPI
+				authority = host + ":443"
+			}
+			connects := connectProxy(t, authority, s.Listener.Addr().String(), tc.name == "proxy-denied")
 			a := &Agent{}
-			a.applyConfig(ConfigSettings{Host: host, Protocol: "http", VerifyTLS: true, ApiKey: "test-only"})
+			a.applyConfig(ConfigSettings{Host: host, Protocol: "http", VerifyTLS: !hosted, ApiKey: "test-only"})
 			client := a.api.(SyswardApi).httpClient
 			defer client.CloseIdleConnections()
 			policy := client.Transport.(*http.Transport).TLSClientConfig

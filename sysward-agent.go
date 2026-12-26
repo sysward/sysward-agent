@@ -62,6 +62,9 @@ func (a *Agent) startup(platform string) {
 }
 
 func (a *Agent) applyConfig(settings ConfigSettings) {
+	if settings.hosted() {
+		settings.VerifyTLS = true
+	}
 	if settings.VerifyTLS {
 		settings.Protocol = "https"
 	}
