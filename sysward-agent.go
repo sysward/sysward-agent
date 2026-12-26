@@ -213,7 +213,7 @@ func (a *Agent) Run() error {
 func (a *Agent) run(platform string, releases *http.Client, destination string) error {
 	// Replacing the file leaves this process running its original version.
 	// Finish one normal cycle here. Only the scheduler starts the next one.
-	checkForUpdate(platform, releases, destination)
+	sameRelease := checkForUpdate(platform, releases, destination)
 	PingApi()
 
 	logging.LogMsg("package list update - start")
@@ -290,6 +290,11 @@ func (a *Agent) run(platform string, releases *http.Client, destination string) 
 		logging.LogMsg(fmt.Sprintf("[fatal] %s", err))
 	} else {
 		markInventorySent(agentData.InstalledInventory, time.Now())
+		if sameRelease {
+			if err := installHostedBuild(platform, releases, destination); err != nil {
+				logging.LogMsg("Keeping the compatible agent: " + withoutAddress(err))
+			}
+		}
 	}
 	logging.LogMsg("Agent finished")
 	return err
@@ -397,7 +402,7 @@ func CheckScriptUpdates() {
 
 }
 
-func checkForUpdate(platform string, releases *http.Client, destination string) {
+func checkForUpdate(platform string, releases *http.Client, destination string) (sameRelease bool) {
 	settings := config.Config()
 	if os.Getenv("SKIP_UPDATES") == "true" || settings.SkipSelfUpdate {
 		return
@@ -410,13 +415,13 @@ func checkForUpdate(platform string, releases *http.Client, destination string) 
 	if platform == "darwin" {
 		ctx, cancel := context.WithTimeout(context.Background(), 2*httpTimeout)
 		defer cancel()
-		updated, err := updateMacOSAgent(ctx, releases, base, destination, CurrentVersion(), verifyMacOSAgent)
+		updated, same, err := updateMacOSAgentFor(runtime.GOARCH, ctx, releases, base, destination, CurrentVersion(), verifyMacOSAgent)
 		if err != nil {
 			logging.LogMsg(fmt.Sprintf("updating macOS agent: %v", err))
 		} else if updated {
 			logging.LogMsg("Agent updated. The next launchd run will start the new binary.")
 		}
-		return
+		return same
 	}
 
 	CheckScriptUpdates()
@@ -464,10 +469,8 @@ func checkForUpdate(platform string, releases *http.Client, destination string) 
 			return
 		}
 		logging.LogMsg("Agent updated. The next scheduled run will start the new binary.")
-	} else {
-		logging.LogMsg("Versions match - nothing to update")
 	}
-
+	return latestVersion == version
 }
 
 func downloadAgentUpdate(releases *http.Client, url, destination string, version int64) error {
@@ -531,7 +534,14 @@ func runStandardAgent() {
 	flag.BoolVar(&unregisterAgent, "unregister", false, "unregister the agent at the dashboard")
 	flag.BoolVar(&installingAgent, "install", false, "used when initially installing agent, disables random backoff")
 
+	probe := flag.Bool("probe-hosted", false, "test verified HTTPS to the hosted API without credentials")
 	flag.Parse()
+	if *probe {
+		if !probeStandardHosted() {
+			os.Exit(1)
+		}
+		return
+	}
 	agent := NewAgent()
 
 	if displayVersion {

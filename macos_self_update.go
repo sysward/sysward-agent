@@ -73,43 +73,54 @@ func macReleasePaths(goarch string) (manifest, directory string, err error) {
 	return "", "", fmt.Errorf("no macOS agent release for %s", goarch)
 }
 
-func updateMacOSAgent(ctx context.Context, client *http.Client, base *url.URL, destination string, installed int64,
-	verify func(context.Context, string, int64) error) (bool, error) {
-	return updateMacOSAgentFor(runtime.GOARCH, ctx, client, base, destination, installed, verify)
+func updateMacOSAgentFor(goarch string, ctx context.Context, client *http.Client, base *url.URL, destination string, installed int64,
+	verify func(context.Context, string, int64) error) (updated, sameRelease bool, err error) {
+	release, err := readMacRelease(goarch, ctx, client, base)
+	if err != nil || release.version <= installed {
+		return false, err == nil && release.version == installed, err
+	}
+	updated, err = installPinnedBuild(ctx, client, release.url, destination, release.version, release.digest, verify)
+	return updated, false, err
 }
 
-func updateMacOSAgentFor(goarch string, ctx context.Context, client *http.Client, base *url.URL, destination string, installed int64,
-	verify func(context.Context, string, int64) error) (bool, error) {
+type macRelease struct {
+	version int64
+	url     string
+	digest  []byte
+}
+
+func readMacRelease(goarch string, ctx context.Context, client *http.Client, base *url.URL) (macRelease, error) {
 	manifestName, directory, err := macReleasePaths(goarch)
 	if err != nil {
-		return false, err
+		return macRelease{}, err
 	}
 	manifest, err := releaseDownload(ctx, client, base.String()+"/"+manifestName)
 	if err != nil {
-		return false, err
+		return macRelease{}, err
 	}
 	data, err := io.ReadAll(io.LimitReader(manifest, 257))
 	manifest.Close()
 	if err != nil {
-		return false, err
+		return macRelease{}, err
 	}
 	fields := strings.Fields(string(data))
 	if len(data) > 256 || len(fields) != 2 {
-		return false, errors.New("invalid macOS agent release manifest")
+		return macRelease{}, errors.New("invalid macOS agent release manifest")
 	}
 	version, err := strconv.ParseInt(fields[0], 10, 64)
 	if err != nil || version <= 0 || fields[0] != strconv.FormatInt(version, 10) {
-		return false, errors.New("invalid macOS agent release version")
+		return macRelease{}, errors.New("invalid macOS agent release version")
 	}
 	digest, err := hex.DecodeString(fields[1])
 	if err != nil || len(digest) != sha256.Size {
-		return false, errors.New("invalid macOS agent release checksum")
+		return macRelease{}, errors.New("invalid macOS agent release checksum")
 	}
-	if version <= installed {
-		return false, nil
-	}
+	return macRelease{version, base.String() + "/" + directory + "/" + fields[0] + "/sysward", digest}, nil
+}
 
-	body, err := releaseDownload(ctx, client, base.String()+"/"+directory+"/"+fields[0]+"/sysward")
+func installPinnedBuild(ctx context.Context, client *http.Client, location, destination string, version int64, digest []byte,
+	verify func(context.Context, string, int64) error) (bool, error) {
+	body, err := releaseDownload(ctx, client, location)
 	if err != nil {
 		return false, err
 	}
@@ -126,7 +137,7 @@ func updateMacOSAgentFor(goarch string, ctx context.Context, client *http.Client
 		return false, err
 	}
 	if size == 0 || size > agentBinaryLimit || hex.EncodeToString(hash.Sum(nil)) != hex.EncodeToString(digest) {
-		return false, errors.New("macOS agent download failed checksum verification")
+		return false, errors.New("agent download failed checksum verification")
 	}
 	if err := binary.Chmod(0755); err != nil {
 		return false, err

@@ -58,7 +58,8 @@ func TestMacOSAgentSelfUpdate(t *testing.T) {
 		return nil
 	}
 	run := func(current int64, verify func(context.Context, string, int64) error) (bool, error) {
-		return updateMacOSAgent(context.Background(), release.Client(), base, target, current, verify)
+		updated, _, err := updateMacOSAgentFor(runtime.GOARCH, context.Background(), release.Client(), base, target, current, verify)
+		return updated, err
 	}
 
 	rejected, err := run(19, func(context.Context, string, int64) error { return errors.New("invalid code signature") })
@@ -135,7 +136,7 @@ func TestMacOSAgentSelfUpdateUsesTheArchitecturesRelease(t *testing.T) {
 			target := filepath.Join(t.TempDir(), "sysward")
 			require.NoError(t, os.WriteFile(target, []byte("installed"), 0755))
 
-			updated, err := updateMacOSAgentFor(goarch, context.Background(), release.Client(), base, target, 19,
+			updated, _, err := updateMacOSAgentFor(goarch, context.Background(), release.Client(), base, target, 19,
 				func(context.Context, string, int64) error { return nil })
 			require.NoError(t, err)
 			require.True(t, updated)
@@ -151,7 +152,7 @@ func TestMacOSAgentSelfUpdateUsesTheArchitecturesRelease(t *testing.T) {
 	defer release.Close()
 	base, err := agentReleaseBase(release.URL)
 	require.NoError(t, err)
-	updated, err := updateMacOSAgentFor("386", context.Background(), release.Client(), base, filepath.Join(t.TempDir(), "sysward"), 19,
+	updated, _, err := updateMacOSAgentFor("386", context.Background(), release.Client(), base, filepath.Join(t.TempDir(), "sysward"), 19,
 		func(context.Context, string, int64) error { return nil })
 	require.Error(t, err)
 	require.False(t, updated)

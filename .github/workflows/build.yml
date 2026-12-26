@@ -51,6 +51,8 @@ jobs:
         run: go test -race -count=1 -tags hostedpilot -run '^TestPilot' .
 
   test:
+    outputs:
+      bundle_digest: ${{ steps.bundle.outputs.digest }}
     runs-on: self-hosted
     steps:
       - uses: actions/checkout@v4
@@ -62,11 +64,18 @@ jobs:
         run: make build_agent
       - name: Test
         run: SKIP_UPDATES=true go test -v ./...
-      - name: Prepare macOS release manifest
-        if: github.ref == 'refs/heads/master'
+      - name: Test the release files
+        run: python3 -B -m unittest discover -s ci
+      - name: Validate release binaries and prepare macOS manifests
+        id: bundle
+        shell: bash
         run: |
-          printf '%s %s\n' "$(cat version)" "$(sha256sum sysward_darwin_arm64 | cut -d ' ' -f 1)" > macos-arm64.release
-          printf '%s %s\n' "$(cat version)" "$(sha256sum sysward_darwin_amd64 | cut -d ' ' -f 1)" > macos-amd64.release
+          python3 -I ci/release_bundle.py
+          sha256sum --check --strict release.sha256
+          echo "digest=$(sha256sum release.sha256 | cut -d ' ' -f 1)" >> "$GITHUB_OUTPUT"
+      - name: Test the public hosted TLS connection on the release candidate branch
+        if: github.ref == 'refs/heads/feat/hosted-standard-tls'
+        run: ./hosted/sysward -probe-hosted
       - name: Stage release artifacts
         if: github.ref == 'refs/heads/master'
         uses: actions/upload-artifact@v4
@@ -74,7 +83,16 @@ jobs:
           name: sysward-release
           if-no-files-found: error
           path: |
+            release.sha256
             trex.py
+            hosted/sysward
+            hosted/sysward_arm64
+            hosted/sysward_armv6l
+            hosted/sysward_armv7l
+            hosted/sysward_freebsd_amd64
+            hosted/sysward_freebsd_arm64
+            hosted/sysward_darwin_amd64
+            hosted/sysward_darwin_arm64
             version
             sysward
             sysward_x86_64
@@ -174,6 +192,24 @@ jobs:
       - uses: actions/download-artifact@v4
         with:
           name: sysward-release
+      - name: Verify every downloaded release file
+        shell: bash
+        env:
+          EXPECTED_DIGEST: ${{ needs.test.outputs.bundle_digest }}
+        run: |
+          [[ "$EXPECTED_DIGEST" =~ ^[0-9a-f]{64}$ ]]
+          actual=$(sha256sum release.sha256)
+          [[ "${actual%% *}" == "$EXPECTED_DIGEST" ]]
+          sha256sum --check --strict release.sha256
+      - name: Publish pinned builds before the compatible agents
+        shell: bash
+        run: |
+          set -eo pipefail
+          while read -r digest name; do
+            if [[ "$name" == hosted/* ]]; then
+              aws s3 cp "$name" "s3://updates.sysward.com/hosted/$digest/sysward" --cache-control 'public,max-age=31536000,immutable'
+            fi
+          done < release.sha256
       - run: aws s3 cp trex.py s3://updates.sysward.com/
       - run: aws s3 cp sysward s3://updates.sysward.com/
       - run: aws s3 cp sysward_x86_64 s3://updates.sysward.com/
