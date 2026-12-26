@@ -1,4 +1,5 @@
 """Validate the built release before GitHub transfers it to the publication job."""
+import argparse
 import hashlib
 import os
 from pathlib import Path
@@ -6,6 +7,7 @@ import re
 import shutil
 import subprocess
 import sys
+import tempfile
 
 TARGETS = {
     "sysward": ("linux", "amd64"),
@@ -80,7 +82,6 @@ def prepare(run_id):
     def metadata(path):
         return subprocess.check_output(["go", "version", "-m", path], text=True, timeout=30)
 
-    files = [*TARGETS, "trex.py", "version", "release_keys.txt"]
     for name in TARGETS:
         original = ALIASES.get(name, name)
         pin = None
@@ -89,9 +90,19 @@ def prepare(run_id):
             pin = digest(path)
             if name == original:
                 validate(name, metadata(path), version, modern=True)
-                files.append(path)
         validate(name, metadata(name), version, pin)
-    digests = {name: digest(name) for name in files}
+    _, metadata_files, manifest, _ = layout(Path("."), version)
+    for name, data in metadata_files.items():
+        Path(name).write_bytes(data)
+    Path("release.sha256").write_bytes(manifest)
+    print(f"Validated {len(TARGETS)} release binaries for version {version}")
+
+
+def layout(root, version):
+    files = [*TARGETS, "trex.py", "version", "release_keys.txt"]
+    files.extend("hosted/" + name for name in TARGETS if name in MODERN)
+    digests = {name: digest(root / name) for name in files}
+    metadata = {}
     # The signature covers the public object path, not the build filename.
     # Aliases with identical bytes still require their own signatures.
     objects = {name: name for name in TARGETS}
@@ -100,14 +111,89 @@ def prepare(run_id):
         objects[local] = f"hosted/{digests[local]}/sysward"
     for cpu in ("arm64", "amd64"):
         objects["sysward_darwin_" + cpu] = f"macos-{cpu}/{version}/sysward"
-        manifest = Path(f"macos-{cpu}.release")
-        manifest.write_text(f"{version} {digests['sysward_darwin_' + cpu]}\n")
-        digests[manifest.name] = digest(manifest)
-    plan = Path("signature-targets.tsv")
-    plan.write_text("".join(f"{version}\t{local}\t{obj}\t{digests[local]}\n" for local, obj in objects.items()))
-    digests[plan.name] = digest(plan)
-    Path("release.sha256").write_text("".join(f"{value}  {name}\n" for name, value in digests.items()))
-    print(f"Validated {len(TARGETS)} release binaries for version {version}")
+        metadata[f"macos-{cpu}.release"] = f"{version} {digests['sysward_darwin_' + cpu]}\n".encode()
+    metadata["signature-targets.tsv"] = "".join(
+        f"{version}\t{local}\t{obj}\t{digests[local]}\n" for local, obj in objects.items()
+    ).encode()
+    digests.update({name: hashlib.sha256(data).hexdigest() for name, data in metadata.items()})
+    manifest = "".join(f"{value}  {name}\n" for name, value in digests.items()).encode()
+    return objects, metadata, manifest, digests
+
+
+def stage(root, destination, verifier, trusted_keys, expected_digest, previous, signing_pair=None):
+    """Build a local mirror only. Never execute an agent or read trust from the download."""
+    root = root.resolve(strict=True)
+    destination = destination.absolute()
+    verifier = verifier.resolve(strict=True)
+    trusted_keys = trusted_keys.resolve(strict=True)
+    if (root in verifier.parents or root in trusted_keys.parents or
+            root in destination.resolve().parents or destination.exists() or destination.is_symlink()):
+        raise ValueError("Use independent trust inputs and a new directory outside the download")
+    if (root / "hosted").is_symlink() or digest(root / "release.sha256") != expected_digest:
+        raise ValueError("Use the digest from the reviewed build")
+    version = (root / "version").read_bytes().decode("ascii")
+    if not re.fullmatch("[0-9]{9,19}", version) or not 0 < previous < int(version) < 2**63:
+        raise ValueError("The release must follow the current version")
+    keys = trusted_keys.read_bytes()
+    if keys.strip() in (b"", b"unenrolled") or keys != (root / "release_keys.txt").read_bytes():
+        raise ValueError("The enrolled key set differs from the independent copy")
+    pairs = keys.splitlines()
+    if signing_pair is None and len(pairs) == 1:
+        signing_pair = 1
+    if len(pairs) not in (1, 2) or signing_pair not in range(1, len(pairs) + 1):
+        raise ValueError("Select the active signing pair for the whole release")
+    objects, metadata, manifest, hashes = layout(root, version)
+    if (hashlib.sha256(manifest).hexdigest() != expected_digest
+            or hashlib.sha256(version.encode()).hexdigest() != hashes["version"]
+            or hashlib.sha256(keys).hexdigest() != hashes["release_keys.txt"]
+            or len(set(objects.values())) != len(objects)
+            or any((root / name).is_symlink() or (root / name).read_bytes() != data
+                   for name, data in metadata.items())):
+        raise ValueError("The release files or target list differ from the reviewed build")
+
+    # Verify the exact private copies that will enter the mirror. Do not read
+    # paths from the downloaded target list, or reread files after validation.
+    with tempfile.TemporaryDirectory(dir=destination.parent) as directory:
+        work = Path(directory)
+        pins = work / "public"
+        pins.write_bytes(keys)
+        mirror = work / "mirror"
+        for name, obj in objects.items():
+            target = mirror / "payload" / obj
+            target.parent.mkdir(parents=True, exist_ok=True)
+            data = (root / name).read_bytes()
+            if hashlib.sha256(data).hexdigest() != hashes[name] or keys not in data:
+                raise ValueError("Expected an enrolled agent from the reviewed build")
+            target.write_bytes(data)
+            signature = root / (name + ".sig")
+            if signature.is_symlink() or not signature.is_file() or signature.stat().st_size > 4096:
+                raise ValueError("Missing or invalid detached signature")
+            target.with_suffix(".sig").write_bytes(signature.read_bytes())
+            result = subprocess.check_output(
+                [verifier, "-verify", pins, "-verify-pair", str(signing_pair),
+                 "-version", version, "-object", obj, target], timeout=30, cwd=work)
+            if result != b"Verified release signature.\n":
+                raise ValueError("Expected the reviewed release verifier")
+        markers = mirror / "activate"
+        markers.mkdir()
+        for name, data in metadata.items():
+            if name.endswith(".release"):
+                (markers / name).write_bytes(data)
+        (markers / "version").write_text(version)
+        mirror.rename(destination)
+    print(f"Prepared {len(objects)} signed objects for version {version}. No upload occurred.")
+
+
+def stage_command():
+    parser = argparse.ArgumentParser(description=stage.__doc__)
+    parser.add_argument("--root", type=Path, required=True)
+    parser.add_argument("--destination", type=Path, required=True)
+    parser.add_argument("--verifier", type=Path, required=True)
+    parser.add_argument("--trusted-keys", type=Path, required=True)
+    parser.add_argument("--expected-digest", required=True)
+    parser.add_argument("--signing-pair", type=int, choices=(1, 2))
+    parser.add_argument("--previous", type=int, required=True)
+    stage(**vars(parser.parse_args(sys.argv[2:])))
 
 
 def digest(name):
@@ -121,7 +207,11 @@ if __name__ == "__main__":
     try:
         if len(sys.argv) == 3 and sys.argv[1] == "build":
             build(sys.argv[2])
-        else:
+        elif sys.argv[1:2] == ["stage"]:
+            stage_command()
+        elif len(sys.argv) == 1:
             prepare(os.environ["GITHUB_RUN_ID"])
+        else:
+            sys.exit("Expected build or stage")
     except (KeyError, OSError, ValueError, subprocess.SubprocessError) as error:
         sys.exit(str(error))

@@ -55,7 +55,7 @@ func sign(message []byte, ed ed25519.PrivateKey, ml *mldsa.PrivateKey) (string, 
 	return pin, sig, nil
 }
 
-func verify(pinPath, path string, message []byte) error {
+func verify(pinPath, path string, message []byte, selected int) error {
 	data, err := os.ReadFile(pinPath)
 	if err != nil {
 		return err
@@ -63,6 +63,12 @@ func verify(pinPath, path string, message []byte) error {
 	pairs, err := releaseauth.Parse(string(data))
 	if err != nil {
 		return err
+	}
+	if selected < 0 || selected > len(pairs) {
+		return errors.New("unknown signing pair")
+	}
+	if selected > 0 {
+		pairs = pairs[selected-1 : selected]
 	}
 	f, err := os.Open(path + ".sig")
 	if err != nil {
@@ -77,6 +83,7 @@ func verify(pinPath, path string, message []byte) error {
 }
 
 func run() error {
+	selected := flag.Int("verify-pair", 0, "require the numbered public pair (starting at 1)")
 	verifyOnly := flag.String("verify", "", "use only a trusted public key file and the adjacent signature")
 	edPath := flag.String("ed25519-seed", "", "private Ed25519 seed file")
 	mlPath := flag.String("mldsa65-seed", "", "private ML-DSA-65 seed file")
@@ -99,7 +106,14 @@ func run() error {
 		if *edPath != "" || *mlPath != "" {
 			return errors.New("do not supply signing keys in verification mode")
 		}
-		return verify(*verifyOnly, flag.Arg(0), message)
+		if err := verify(*verifyOnly, flag.Arg(0), message, *selected); err != nil {
+			return err
+		}
+		fmt.Println("Verified release signature.")
+		return nil
+	}
+	if *selected != 0 {
+		return errors.New("select a pair only in verification mode")
 	}
 	ed, err := seed(*edPath)
 	if err != nil {

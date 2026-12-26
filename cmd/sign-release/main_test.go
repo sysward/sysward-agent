@@ -61,11 +61,20 @@ func TestOfflineSignatures(t *testing.T) {
 	if err := os.WriteFile(path+".sig", sa, 0600); err != nil {
 		t.Fatal(err)
 	}
-	if err := verify(path+".pins", path, message); err != nil {
+	if err := verify(path+".pins", path, message, 0); err != nil {
 		t.Fatal(err)
 	}
-	if err := verify(path+".pins", path, makeMessage("sysward_x86_64", "other", 55)); err == nil {
+	if err := verify(path+".pins", path, makeMessage("sysward_x86_64", "other", 55), 0); err == nil {
 		t.Fatal("accepted changed release")
+	}
+	if err := os.WriteFile(path+".pins", []byte(a+"\n"+b+"\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	for _, selected := range []int{-1, 0, 1, 2, 3} {
+		err := verify(path+".pins", path, message, selected)
+		if (err == nil) != (selected == 0 || selected == 1) {
+			t.Fatalf("unexpected result for pair %d", selected)
+		}
 	}
 	check(a, message, sa, true)
 	check(b, message, sa, false)

@@ -1,7 +1,6 @@
 import hashlib
 import os
 from pathlib import Path
-import re
 import subprocess
 import tempfile
 import unittest
@@ -42,6 +41,9 @@ class BuildTest(unittest.TestCase):
         self.assertLess(deploy.index("sha256sum --check --strict release.sha256"),
                         deploy.index("aws s3 cp"))
         self.assertIn("needs.test.outputs.bundle_digest", deploy)
+        self.assertIn('echo "digest=$digest" >> "$GITHUB_OUTPUT"', build)
+        self.assertIn('"$GITHUB_SHA" "$digest" >> "$GITHUB_STEP_SUMMARY"', build)
+        self.assertIn("python3 -B ci/signed_rehearsal.py", build)
 
     def test_rejects_incorrect_platform_and_stale_binary(self):
         meta = ('\tpath\tgithub.com/sysward/sysward-agent\n'

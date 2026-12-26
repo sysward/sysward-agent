@@ -66,3 +66,53 @@ Verify each detached signature on a separate machine with a trusted copy of the 
 Never use a key file from the download itself as the trust source.
 The unsigned GitHub publisher stops before the first upload if the release contains enrolled keys.
 The build artifact remains available for the offline signer.
+
+## Prepare a signed mirror
+
+Use a separate review machine with the trusted source and Go 1.27.
+Build the verifier from that source.
+Keep the verifier and approved public keys outside the downloaded release.
+Copy each detached signature next to its local binary.
+Use a new directory for the mirror.
+
+Get the SHA-256 digest of `release.sha256` from the original GitHub build job.
+Compare it with the release review record.
+Use the current production version for `PREVIOUS`.
+For rotation, supply the complete approved public file for the new build.
+If the file contains two pairs, add `--signing-pair 1` or `--signing-pair 2`.
+Use the line number of the active signer.
+The tool requires that same pair for every target.
+
+```sh
+go build -o sign-release ./cmd/sign-release
+python3 -I ci/release_bundle.py stage --root "$DOWNLOAD" --destination "$MIRROR" \
+  --verifier ./sign-release --trusted-keys "$TRUSTED_PUBLIC_KEYS" \
+  --expected-digest "$BUILD_DIGEST" --previous "$PREVIOUS"
+```
+
+The command reconstructs the target list and validates the build digest.
+It requires the approved key file in every binary and both signatures on each object.
+The tool never runs a downloaded agent.
+A failed review leaves the previous mirror intact.
+
+The mirror contains two directories.
+The `payload` directory holds the binaries and detached signatures under the public object paths.
+The `activate` directory holds the two macOS manifests and the version marker.
+The mirror excludes the legacy installer.
+The command does not publish files or change the live channel.
+
+Before publication, compare the active agents with the previous release.
+Keep the previous signed objects available for recovery.
+Publish and read back the payload before you expose either macOS manifest.
+Publish the version marker last.
+Compare the same agents again after publication.
+
+## Test the handoff
+
+Use a clean checkout with Go 1.27.
+Run the following command to build all agent targets from the current commit.
+The test uses temporary keys and a private mirror.
+
+```sh
+python3 -B ci/signed_rehearsal.py --build-agents
+```
