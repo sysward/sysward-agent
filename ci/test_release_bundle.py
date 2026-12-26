@@ -66,6 +66,7 @@ class BuildTest(unittest.TestCase):
         Path("hosted").mkdir()
         for name in bundle.MODERN:
             Path("hosted", name).write_text(name)
+        Path("release_keys.txt").write_text("unenrolled\n")
         Path("version").write_text("20261225123")
         for name in [*bundle.TARGETS, "trex.py"]:
             Path(name).write_text(name)
@@ -89,6 +90,31 @@ class BuildTest(unittest.TestCase):
             return result.returncode == 0
 
         self.assertTrue(verify())
+        targets = [line.split("\t") for line in Path("signature-targets.tsv").read_text().splitlines()]
+        self.assertEqual(len(targets), 20)
+        for version, local, obj, digest in targets:
+            self.assertEqual(version, "20261225123")
+            self.assertEqual(digest, bundle.digest(local))
+            if local.startswith("hosted/"):
+                self.assertEqual(obj, "hosted/" + digest + "/sysward")
+            elif local.startswith("sysward_darwin_"):
+                self.assertEqual(obj, "macos-" + local.split("_")[-1] + "/" + version + "/sysward")
+            else:
+                self.assertEqual(obj, local)
+        # The checksum manifest is valid for the enrolled build. The
+        # unsigned publication job must still stop before its first write.
+        original = manifest.read_text()
+        original_digest = expected
+        keys = Path("release_keys.txt")
+        old = bundle.digest(str(keys))
+        for value in ["enrolled-public-pair\n", "unenrolled\nextra\n"]:
+            keys.write_text(value)
+            manifest.write_text(original.replace(old, bundle.digest(str(keys))))
+            expected = hashlib.sha256(manifest.read_bytes()).hexdigest()
+            self.assertFalse(verify())
+        keys.write_text("unenrolled\n")
+        manifest.write_text(original)
+        expected = original_digest
         hosted = Path("hosted/sysward")
         hosted.write_text("damaged")
         self.assertFalse(verify())

@@ -86,6 +86,8 @@ jobs:
           if-no-files-found: error
           path: |
             release.sha256
+            release_keys.txt
+            signature-targets.tsv
             trex.py
             hosted/sysward
             hosted/sysward_arm64
@@ -203,6 +205,12 @@ jobs:
           actual=$(sha256sum release.sha256)
           [[ "${actual%% *}" == "$EXPECTED_DIGEST" ]]
           sha256sum --check --strict release.sha256
+          # This job has no offline signer. Never release an enrolled
+          # build through the unsigned publisher, even after a retry.
+          if ! printf 'unenrolled\n' | cmp -s - release_keys.txt; then
+            echo "::error::The signed channel requires a reviewed offline signature for every target."
+            exit 1
+          fi
       - name: Publish pinned builds before the compatible agents
         shell: bash
         run: |

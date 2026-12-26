@@ -7,6 +7,8 @@ import (
 	"crypto/ed25519"
 	"crypto/mldsa"
 	"crypto/rand"
+	"os"
+	"path/filepath"
 	"testing"
 
 	"github.com/sysward/sysward-agent/internal/releaseauth"
@@ -51,6 +53,19 @@ func TestOfflineSignatures(t *testing.T) {
 		if (releaseauth.Verify(pairs, msg, sig) == nil) != ok {
 			t.Fatal("unexpected release acceptance")
 		}
+	}
+	path := filepath.Join(t.TempDir(), "agent")
+	if err := os.WriteFile(path+".pins", []byte(a), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path+".sig", sa, 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := verify(path+".pins", path, message); err != nil {
+		t.Fatal(err)
+	}
+	if err := verify(path+".pins", path, makeMessage("sysward_x86_64", "other", 55)); err == nil {
+		t.Fatal("accepted changed release")
 	}
 	check(a, message, sa, true)
 	check(b, message, sa, false)

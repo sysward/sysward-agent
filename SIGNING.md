@@ -51,3 +51,18 @@ Switch both signatures to the new pair.
 After the transition, distribute a build that removes the old pair.
 Never mix keys from different pairs.
 Rollback requires a higher version of the previous code with both current signatures.
+
+## Review the detached files
+
+The release artifact includes `signature-targets.tsv`.
+Each line lists the version, local file, published path and SHA-256 digest.
+Compare these fields with the reviewed build.
+Verify each detached signature on a separate machine with a trusted copy of the public keys.
+
+```sh
+./sign-release -verify "$TRUSTED_PUBLIC_KEYS" -version "$VERSION" -object sysward_x86_64 sysward_x86_64
+```
+
+Never use a key file from the download itself as the trust source.
+The unsigned GitHub publisher stops before the first upload if the release contains enrolled keys.
+The build artifact remains available for the offline signer.

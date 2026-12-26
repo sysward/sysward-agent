@@ -80,7 +80,7 @@ def prepare(run_id):
     def metadata(path):
         return subprocess.check_output(["go", "version", "-m", path], text=True, timeout=30)
 
-    files = [*TARGETS, "trex.py", "version"]
+    files = [*TARGETS, "trex.py", "version", "release_keys.txt"]
     for name in TARGETS:
         original = ALIASES.get(name, name)
         pin = None
@@ -92,10 +92,20 @@ def prepare(run_id):
                 files.append(path)
         validate(name, metadata(name), version, pin)
     digests = {name: digest(name) for name in files}
+    # The signature covers the public object path, not the build filename.
+    # Aliases with identical bytes still require their own signatures.
+    objects = {name: name for name in TARGETS}
+    for name in sorted(MODERN):
+        local = "hosted/" + name
+        objects[local] = f"hosted/{digests[local]}/sysward"
     for cpu in ("arm64", "amd64"):
+        objects["sysward_darwin_" + cpu] = f"macos-{cpu}/{version}/sysward"
         manifest = Path(f"macos-{cpu}.release")
         manifest.write_text(f"{version} {digests['sysward_darwin_' + cpu]}\n")
         digests[manifest.name] = digest(manifest)
+    plan = Path("signature-targets.tsv")
+    plan.write_text("".join(f"{version}\t{local}\t{obj}\t{digests[local]}\n" for local, obj in objects.items()))
+    digests[plan.name] = digest(plan)
     Path("release.sha256").write_text("".join(f"{value}  {name}\n" for name, value in digests.items()))
     print(f"Validated {len(TARGETS)} release binaries for version {version}")
 

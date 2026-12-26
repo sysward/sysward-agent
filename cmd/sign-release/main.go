@@ -5,6 +5,7 @@
 package main
 
 import (
+	"bytes"
 	"crypto"
 	"crypto/ed25519"
 	"crypto/mldsa"
@@ -54,7 +55,29 @@ func sign(message []byte, ed ed25519.PrivateKey, ml *mldsa.PrivateKey) (string, 
 	return pin, sig, nil
 }
 
+func verify(pinPath, path string, message []byte) error {
+	data, err := os.ReadFile(pinPath)
+	if err != nil {
+		return err
+	}
+	pairs, err := releaseauth.Parse(string(data))
+	if err != nil {
+		return err
+	}
+	f, err := os.Open(path + ".sig")
+	if err != nil {
+		return err
+	}
+	defer f.Close()
+	signature, err := io.ReadAll(io.LimitReader(f, releaseauth.SignatureSize+1))
+	if err != nil {
+		return err
+	}
+	return releaseauth.Verify(pairs, message, signature)
+}
+
 func run() error {
+	verifyOnly := flag.String("verify", "", "use only a trusted public key file and the adjacent signature")
 	edPath := flag.String("ed25519-seed", "", "private Ed25519 seed file")
 	mlPath := flag.String("mldsa65-seed", "", "private ML-DSA-65 seed file")
 	version := flag.Int64("version", 0, "release number")
@@ -72,6 +95,12 @@ func run() error {
 	if err != nil {
 		return err
 	}
+	if *verifyOnly != "" {
+		if *edPath != "" || *mlPath != "" {
+			return errors.New("do not supply signing keys in verification mode")
+		}
+		return verify(*verifyOnly, flag.Arg(0), message)
+	}
 	ed, err := seed(*edPath)
 	if err != nil {
 		return err
@@ -80,7 +109,7 @@ func run() error {
 	if err != nil {
 		return err
 	}
-	if string(ed) == string(ml) {
+	if bytes.Equal(ed, ml) {
 		return errors.New("use independent signing seeds")
 	}
 	key, err := mldsa.NewPrivateKey(mldsa.MLDSA65(), ml)
